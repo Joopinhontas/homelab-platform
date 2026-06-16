@@ -1,0 +1,6 @@
+---
+- name: Harden the homelab host
+  hosts: homelab
+  become: true
+  roles:
+    - hardening
