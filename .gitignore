@@ -5,3 +5,11 @@ terraform.tfstate.backup
 !*.tfvars.example
 backups/
 .env
+
+# Etat d'execution de la stack media (jamais commite : cles API, mots de passe, medias)
+config/*
+data/
+# ... sauf la config recyclarr fournie en exemple (profils de qualite, sans secret)
+!config/recyclarr
+config/recyclarr/*
+!config/recyclarr/recyclarr.yml
