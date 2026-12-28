@@ -10,7 +10,7 @@ import re
 import shlex
 
 from folders import torrent_folders
-from tools import TOOLS
+from tools import ABOUT, TOOLS
 from stack import PROFILES, Api, ApiError, Stack, StepError
 
 # Lesson, and the steps of the automatic installation that it replaces.
@@ -88,6 +88,10 @@ def lessons(stack, layout, root, docker="docker"):
         return {"fr": fr, "en": en}
 
     # The names of the fields, as the apps write them.
+    def role(name, fr, en):
+        """What the app is for, as on the map, then what this lesson adds."""
+        return both(f"{ABOUT[name]['fr']} {fr}", f"{ABOUT[name]['en']} {en}")
+
     name_field, password_field = both("Nom d'utilisateur", "Username"), both("Mot de passe", "Password")
     host_field, key_field = both("Hôte", "Host"), both("Clé API", "API Key")
     login = [(both("Méthode d'authentification", "Authentication Method"), both("Formulaire (page de connexion)", "Forms (Login Page)")),
@@ -190,24 +194,22 @@ def lessons(stack, layout, root, docker="docker"):
         "radarr": (texts(
             both("Branche Radarr", "Connect Radarr"),
             both("Donner à Radarr un accès, un dossier de films et un téléchargeur.", "Give Radarr a login, a movies folder and a downloader."),
-            both("Radarr cherche les films, les confie à qBittorrent, puis les range avec un nom propre.",
-                 "Radarr finds the movies, hands them to qBittorrent, then files them under a clean name."),
+            role("radarr", "C'est qBittorrent qui télécharge pour lui.", "qBittorrent does the downloading for it."),
             both("Entre conteneurs, l'adresse est le nom de l'application : « qbittorrent », pas localhost. Docker leur donne un réseau commun.",
                  "Between containers, the address is the name of the app: \"qbittorrent\", not localhost. Docker gives them a shared network."),
             "https://wiki.servarr.com/radarr"), arr("Radarr", "radarr", stack.movies, both("Renommer les films", "Rename Movies"), "Téléchargement")),
         "sonarr": (texts(
             both("Branche Sonarr", "Connect Sonarr"),
             both("La même chose, pour les séries.", "The same thing, for shows."),
-            both("Sonarr suit chaque série épisode par épisode. Il partage qBittorrent avec Radarr, grâce à sa propre catégorie.",
-                 "Sonarr follows each show episode by episode. It shares qBittorrent with Radarr, thanks to its own category."),
+            role("sonarr", "Il partage qBittorrent avec Radarr, grâce à sa propre catégorie.",
+                 "It shares qBittorrent with Radarr, thanks to its own category."),
             both("Un réseau Docker isole la stack : les applications se parlent entre elles, le reste de la maison ne voit que les ports ouverts.",
                  "A Docker network isolates the stack: the apps talk to each other, the rest of the house only sees the open ports."),
             "https://wiki.servarr.com/sonarr"), arr("Sonarr", "sonarr", stack.shows, both("Renommer les épisodes", "Rename Episodes"), "Clients de télécharg.")),
         "prowlarr": (texts(
             both("Branche Prowlarr", "Connect Prowlarr"),
             both("Partager tes sources avec Radarr et Sonarr.", "Share your sources with Radarr and Sonarr."),
-            both("Tu ajouteras tes sources une seule fois, ici. Prowlarr les recopie dans les deux autres.",
-                 "You will add your sources only once, here. Prowlarr copies them to the other two."),
+            role("prowlarr", "Tu n'ajouteras tes sources qu'une fois, ici.", "You will add your sources only once, here."),
             both("Un indexeur est un catalogue où les applications cherchent. Certains sont protégés par une page Cloudflare : l'étiquette flaresolverr dit à Prowlarr de la passer.",
                  "An indexer is a catalog where the apps search. Some are behind a Cloudflare page: the flaresolverr tag tells Prowlarr to get past it."),
             "https://wiki.servarr.com/prowlarr"),
@@ -220,8 +222,8 @@ def lessons(stack, layout, root, docker="docker"):
         "recyclarr": (texts(
             both("Applique la qualité", "Apply the quality"),
             both("Remplir les profils de qualité de Radarr et Sonarr.", "Fill in the quality profiles of Radarr and Sonarr."),
-            both("Régler ces notes à la main prend des heures. Recyclarr recopie celles des TRaSH Guides, puis les tient à jour chaque nuit.",
-                 "Setting these scores by hand takes hours. Recyclarr copies the ones of the TRaSH Guides, then keeps them up to date every night."),
+            role("recyclarr", "Il recopie les conseils des TRaSH Guides et les tient à jour chaque nuit.",
+                 "It copies the advice of the TRaSH Guides and keeps it up to date every night."),
             both("Un profil dit quelles qualités accepter et laquelle préférer. En vérifiant, l'assistant y ajoute ta préférence de langue.",
                  "A profile says which qualities to accept and which one to prefer. When it checks, the assistant adds your language preference."),
             "https://recyclarr.dev/"),
@@ -231,8 +233,7 @@ def lessons(stack, layout, root, docker="docker"):
         "bazarr": (texts(
             both("Branche Bazarr", "Connect Bazarr"),
             both("Trouver les sous-titres tout seul.", "Find the subtitles by itself."),
-            both("Bazarr regarde les films de Radarr et les séries de Sonarr, puis cherche les sous-titres qui manquent.",
-                 "Bazarr looks at the movies of Radarr and the shows of Sonarr, then finds the missing subtitles."),
+            role("bazarr", "Il demande à Radarr et Sonarr ce qui est déjà rangé.", "It asks Radarr and Sonarr what is already filed."),
             both("Chaque page a son bouton « Save » en haut. En vérifiant, l'assistant ajoute des sources de sous-titres sans compte.",
                  "Each page has its \"Save\" button at the top. When it checks, the assistant adds subtitle sources that need no account."),
             "https://wiki.bazarr.media/"),
@@ -250,8 +251,7 @@ def lessons(stack, layout, root, docker="docker"):
         "jellyfin": (texts(
             both("Prépare Jellyfin", "Set up Jellyfin"),
             both("Créer ton compte et tes deux bibliothèques.", "Create your account and your two libraries."),
-            both("Jellyfin est ton lecteur : il montre les films rangés par Radarr et Sonarr. Ils le préviennent dès qu'un fichier arrive.",
-                 "Jellyfin is your player: it shows what Radarr and Sonarr filed. They tell it as soon as a file arrives."),
+            role("jellyfin", "Radarr et Sonarr le préviennent dès qu'un fichier arrive.", "Radarr and Sonarr tell it as soon as a file arrives."),
             both("En vérifiant, l'assistant règle aussi la langue audio et la puce graphique, s'il y en a une.",
                  "When it checks, the assistant also sets the audio language and the graphics chip, if there is one."),
             "https://jellyfin.org/docs/"),
@@ -265,8 +265,8 @@ def lessons(stack, layout, root, docker="docker"):
         "seerr": (texts(
             both("Branche Seerr", "Connect Seerr"),
             both("Ouvrir la page des demandes à toute la maison.", "Open the requests page to the whole house."),
-            both("Seerr reconnaît les comptes de Jellyfin. Une demande part chez Radarr ou Sonarr, et le film arrive.",
-                 "Seerr knows the accounts of Jellyfin. A request goes to Radarr or Sonarr, and the movie arrives."),
+            role("seerr", "Il reconnaît les comptes de Jellyfin et confie chaque demande à Radarr ou Sonarr.",
+                 "It knows the accounts of Jellyfin and hands each request to Radarr or Sonarr."),
             both("C'est la seule page à montrer à ta famille : les réglages des autres applications restent chez toi.",
                  "It is the only page to show your family: the settings of the other apps stay with you."),
             "https://docs.seerr.dev/"),

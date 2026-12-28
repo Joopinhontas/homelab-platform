@@ -434,6 +434,11 @@ const PART_OF = {
   lire: "extras", kavita: "extras", audiobookshelf: "extras", lidarr: "extras", navidrome: "extras", portainer: "extras",
 };
 
+const mapWords = () => ({
+  waiting: t("pas encore installé", "not installed yet"), ready: t("téléchargé", "downloaded"),
+  running: t("en cours", "in progress"), on: t("prêt", "ready"), failed: t("en échec", "failed"),
+});
+
 /* The tools that you do not want are not on the map. */
 function leaveOut(states) {
   for (const one of info.tools) if (!answers.tools.includes(one.id)) for (const id of one.services) delete states[id];
@@ -453,7 +458,7 @@ function drawMap() {
   }
   if (!answers.vpn) delete states.gluetun;
   leaveOut(states);
-  network.set(states, (link) => !asking && (info.phase === "done" || status[link.step] === "done"));
+  network.set(states, (link) => !asking && (info.phase === "done" || status[link.step] === "done"), mapWords());
   network.point(asking ? CONCERNED[screens[step].name] : []);
   const busy = Object.keys(NODES).find((id) => states[id] === "running" || states[id] === "failed");
   network.watch(asking ? null : busy || null);
@@ -469,7 +474,7 @@ function drawLessonMap() {
   }
   if (!info.guide.vpn) delete states.gluetun;
   leaveOut(states);
-  network.set(states, (link) => status[link.step] === "done");
+  network.set(states, (link) => status[link.step] === "done", mapWords());
   const id = info.guide.lessons[lesson].id;
   network.point(id === "start" ? Object.keys(states) : id === "folders" ? CONCERNED.folder : NODES[id] ? [id] : []);
   network.watch(NODES[id] ? id : null);

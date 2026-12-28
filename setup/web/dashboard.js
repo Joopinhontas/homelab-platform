@@ -8,28 +8,7 @@ let info = null; // ports and addresses, open to the house
 let status = null; // which apps answer
 let sheet = null; // folders and keys, only after signing in
 
-const apps = {
-  seerr: ["Seerr", () => t("Demander un film ou une série", "Ask for a movie or a show")],
-  jellyfin: ["Jellyfin", () => t("Regarder", "Watch")],
-  prowlarr: ["Prowlarr", () => t("Tes sources, partagées à Radarr et Sonarr", "Your sources, shared with Radarr and Sonarr")],
-  radarr: ["Radarr", () => t("Cherche et range les films", "Finds and sorts movies")],
-  sonarr: ["Sonarr", () => t("Cherche et range les séries", "Finds and sorts shows")],
-  qbittorrent: ["qBittorrent", () => t("Télécharge", "Downloads")],
-  bazarr: ["Bazarr", () => t("Trouve les sous-titres", "Finds subtitles")],
-  gluetun: ["Gluetun", () => t("Le VPN des téléchargements", "The VPN of the downloads")],
-  flaresolverr: ["FlareSolverr", () => t("Passe la page Cloudflare de certains sites", "Gets past the Cloudflare page of some sites")],
-  recyclarr: ["Recyclarr", () => t("Règle la qualité d'image chaque nuit", "Sets the picture quality every night")],
-  unpackerr: ["Unpackerr", () => t("Décompresse les archives", "Unpacks archives")],
-  lire: ["Lire", () => t("Demander un manga, une BD ou un livre", "Ask for a manga, a comic or a book")],
-  kavita: ["Kavita", () => t("Lire", "Read")],
-  audiobookshelf: ["Audiobookshelf", () => t("Écouter tes livres audio et podcasts", "Listen to your audiobooks and podcasts")],
-  navidrome: ["Navidrome", () => t("Écouter ta musique", "Listen to your music")],
-  lidarr: ["Lidarr", () => t("Cherche et range la musique", "Finds and sorts music")],
-  portainer: ["Portainer", () => t("Voir les conteneurs", "See the containers")],
-  dashboard: ["Dashboard", () => t("Cette page", "This page")],
-  keeper: ["Keeper", () => t("Met à jour et entretient", "Updates and looks after everything")],
-};
-const nameOf = (id) => apps[id][0];
+const nameOf = (id) => ABOUT[id].name;
 const address = (id, host = location.hostname) => `http://${host.includes(":") && host[0] !== "[" ? `[${host}]` : host}:${info.ports[id]}`;
 const outside = (href, label) => el("a", { href, target: "_blank", rel: "noopener" }, label);
 
@@ -55,7 +34,9 @@ function drawMap() {
     states[id] = known === undefined ? "waiting" : known ? "on" : "failed";
     if (info.ports[id]) Object.assign(node, { href: address(id), target: "_blank", rel: "noopener" });
   }
-  network.set(states, (link) => states[link.a] === "on" && states[link.b] === "on");
+  network.set(states, (link) => states[link.a] === "on" && states[link.b] === "on", {
+    waiting: t("vérification", "checking"), on: t("en ligne", "online"), failed: t("hors ligne", "offline"),
+  });
 }
 
 function row(id) {
@@ -67,7 +48,7 @@ function row(id) {
   return el("li", { class: `app ${icon}`, onmouseenter: enter, onmouseleave: leave, onfocusin: enter, onfocusout: leave },
     el("div", {},
       info.ports[id] ? outside(address(id), nameOf(id)) : el("b", {}, nameOf(id)),
-      el("p", {}, apps[id][1]())),
+      el("p", {}, both(ABOUT[id]))),
     el("span", { class: "state" }, mark(icon), word));
 }
 
