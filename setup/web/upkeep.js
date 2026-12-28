@@ -56,7 +56,7 @@ async function request(body) {
 }
 
 /* Before anything that matters: what will happen, then one button. */
-function confirm({ title, text, go, body, password = false, busy = false }) {
+function confirm({ title, text, go, body, password = false, busy = false, done = () => {} }) {
   const secret = password && el("input", { type: "password", id: "again", autocomplete: "current-password" });
   const button = el("button", { class: "go", type: "submit" }, go);
   const watched = busy && kept.now && (kept.now.watching || kept.now.downloading);
@@ -71,7 +71,7 @@ function confirm({ title, text, go, body, password = false, busy = false }) {
         box.querySelector(".problem")?.remove();
         const { code, data } = await request({ ...body, ...(secret && { password: secret.value }), ...(wait && { idle: wait.checked }) });
         button.removeAttribute("aria-disabled");
-        if (code === 202) return box.close();
+        if (code === 202) { done(); return box.close(); }
         box.querySelector(".actions").before(el("div", { class: "problem", role: "alert" }, el("b", {}, "Attention"), el("p", {}, refusals(code, data))));
         secret?.select();
         return null;
@@ -146,12 +146,56 @@ function askUpdate() {
   });
 }
 
+/* A switch moves at once. If the keeper refuses or stays silent, it goes back
+   to where it was, with a message under the task. */
+const hopes = {}, lost = {}, shownAs = {};
+let settled = 0; // until when a switch is sliding: the page is not drawn again before
+
+function flip(name, on) {
+  shownAs[name] = on;
+  settled = Date.now() + 260;
+  document.querySelectorAll(`#on-${name}`).forEach((one) => one.setAttribute("aria-checked", String(on)));
+}
+
+function hope(name, on) {
+  delete lost[name];
+  hopes[name] = { on, until: Date.now() + 9000 };
+  flip(name, on);
+}
+
+function giveUp(name) {
+  delete hopes[name];
+  lost[name] = Date.now();
+  flip(name, kept?.plan?.[name]?.on ?? false);
+}
+
+/* After each answer of the keeper. */
+function settle() {
+  for (const [name, { on, until }] of Object.entries(hopes)) {
+    if (kept?.plan?.[name]?.on === on) delete hopes[name];
+    else if (Date.now() > until) giveUp(name);
+  }
+}
+
+async function turn(name, on) {
+  hope(name, on);
+  const { code } = await request({ what: "task", task: name, on });
+  if (code !== 202 && hopes[name]) {
+    giveUp(name);
+    setTimeout(() => draw(true), 260);
+  }
+}
+
 function toggle(name) {
-  const line = kept.plan[name];
+  const line = kept.plan[name], on = hopes[name]?.on ?? line.on;
+  const before = shownAs[name] ?? on;
+  // Changed elsewhere (recommended upkeep, another tab): it slides too.
+  if (before !== on) requestAnimationFrame(() => requestAnimationFrame(() => flip(name, on)));
   return el("button", {
-    type: "button", role: "switch", id: `on-${name}`, class: "switch", "aria-checked": String(line.on), "aria-label": t(line.fr, line.en),
+    type: "button", role: "switch", id: `on-${name}`, class: "switch", "aria-checked": String(before), "aria-label": `${t("Automatique", "Automatic")}${t(" : ", ": ")}${both(line)}`,
     onclick: () => {
-      if (line.on || !line.deletes) return request({ what: "task", task: name, on: !line.on });
+      const now = hopes[name]?.on ?? line.on;
+      if (now || !line.deletes) return turn(name, !now);
       const caps = kept.plan[name].limits;
       const seen = kept.tasks?.[name];
       if (!seen?.simulated) return simulateFirst(name);
@@ -159,11 +203,14 @@ function toggle(name) {
         title: t("Laisser faire automatiquement ?", "Let it run by itself?"), go: t("Activer", "Turn on"),
         text: [both(seen.message), t(`À chaque passage, elle s'arrête sans rien supprimer au-delà de ${caps.max_items.value} éléments ou ${caps.max_gb.value} Go.`,
           `On each run, it stops without deleting anything beyond ${caps.max_items.value} items or ${caps.max_gb.value} GB.`)],
-        body: { what: "task", task: name, on: true, confirmed: true },
+        body: { what: "task", task: name, on: true, confirmed: true }, done: () => hope(name, true),
       });
     },
-  }, el("i", {}), line.on ? t("Activé", "On") : t("Désactivé", "Off"));
+  }, el("i", {}, el("u", {}, mark("done"))));
 }
+
+const notTaken = (name) => lost[name] && Date.now() - lost[name] < 30000
+  && el("p", { class: "last", role: "alert" }, mark("failed"), t("Le changement n'a pas été pris. Réessaie.", "The change was not taken. Try again."));
 
 function simulateFirst(name) {
   confirm({
@@ -187,8 +234,8 @@ const nowButton = (name, label) => el("button", { type: "button", class: "small"
 
 function safeTask(name) {
   return el("li", { class: "task" },
-    el("div", {}, el("b", {}, both(kept.plan[name])), el("p", {}, tasks[name]()), result(name)),
-    el("div", { class: "hands" }, toggle(name), nowButton(name, t("Lancer", "Run"))));
+    el("div", {}, el("b", {}, both(kept.plan[name])), el("p", {}, tasks[name]()), result(name), notTaken(name)),
+    el("div", { class: "hands steady" }, toggle(name), nowButton(name, t("Lancer", "Run"))));
 }
 
 /* A task that frees space: look first, then decide. */
@@ -227,7 +274,7 @@ function schedule(name) {
     max_gb: t("Plafond de Go par passage", "Most GB per run"), gb_hour: t("Lourd au-delà de (Go par heure)", "Large beyond (GB per hour)"),
   };
   return el("li", { class: "plan" },
-    el("b", {}, both(line)), line.deletes && toggle(name), result(name, true).at(-1),
+    el("b", {}, both(line)), line.deletes && el("div", { class: "auto" }, el("span", {}, t("Automatique", "Automatic")), toggle(name)), notTaken(name), result(name, true).at(-1),
     el("div", { class: "when" },
       pick("every", [["night", t("Chaque nuit", "Every night")], ["week", t("Chaque semaine", "Every week")], ["month", t("Chaque mois", "Every month")]], line.every, (every) => send({ every })),
       pick("at", hours.sort().map((one) => [one, one]), line.at, (at) => send({ at }))),
@@ -265,7 +312,8 @@ function upkeep() {
     kept.waiting ? el("div", { class: "notice" }, el("div", {}, el("p", {}, el("b", {}, t("La mise à jour attend que plus personne ne regarde.", "The update waits until nobody is watching."))),
       el("button", { type: "button", class: "small", onclick: () => request({ what: "cancel" }) }, t("Annuler", "Cancel"))))
       : count > 0 ? el("div", { class: "actions" }, el("button", { type: "button", class: "go", id: "update", onclick: askUpdate }, t("Tout mettre à jour", "Update everything")))
-        : !all && el("div", { class: "actions" }, el("button", { type: "button", class: "go", id: "recommended", onclick: () => request({ what: "recommended" }) }, t("Activer l'entretien conseillé", "Turn on recommended upkeep"))),
+        : el("div", { class: "actions" }, all ? el("p", { class: "calm" }, mark("done"), t("Rien à faire", "Nothing to do"))
+          : el("button", { type: "button", class: "go", id: "recommended", onclick: () => { SAFE.forEach((name) => hope(name, true)); request({ what: "recommended" }); } }, t("Activer l'entretien conseillé", "Turn on recommended upkeep"))),
     small && el("p", { class: "hint", role: "status" }, t(`En cours : ${both(kept.plan[job.action])}`, `Running: ${both(kept.plan[job.action])}`)),
     el("section", { class: "part" }, el("h2", {}, t("Automatique", "Automatic")), el("ul", { class: "tasks" }, SAFE.map(safeTask))),
     el("section", { class: "part folds" },
@@ -357,12 +405,17 @@ let timer = 0;
 async function follow() {
   clearTimeout(timer);
   if (!["upkeep", "tools"].includes(place())) return;
-  const before = JSON.stringify([kept && { ...kept, now: 0, awake: kept.awake }, info.tools, info.job]);
+  const before = JSON.stringify([kept && { ...kept, now: 0, awake: kept.awake }, info.tools, info.job, Object.keys(lost)]);
   const [fresh, mine] = await Promise.all([ask("/api/state").catch(() => null), ask("/api/keeper").catch(() => null)]);
   if (fresh?.code === 200) info = fresh.data;
   if (mine?.code === 200) kept = mine.data;
   else if (mine?.code === 401) kept = null; // the dashboard itself was updated
-  const busy = info.job?.state === "running" || kept?.linking.length > 0 || Date.now() < asked;
+  settle();
+  const busy = Object.keys(hopes).length > 0 || info.job?.state === "running" || kept?.linking.length > 0 || Date.now() < asked;
   timer = setTimeout(follow, busy ? 1500 : 10000);
-  if (JSON.stringify([kept && { ...kept, now: 0, awake: kept.awake }, info.tools, info.job]) !== before && !document.hidden) await draw(true);
+  if (JSON.stringify([kept && { ...kept, now: 0, awake: kept.awake }, info.tools, info.job, Object.keys(lost)]) !== before && !document.hidden) {
+    const left = settled - Date.now();
+    if (left > 0) await new Promise((go) => setTimeout(go, left));
+    await draw(true);
+  }
 }
