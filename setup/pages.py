@@ -42,14 +42,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def page(self, name, status=200):
-        if not re.fullmatch(r"[a-z0-9-]+\.(html|css|js|woff2|svg)", name):
+        if not re.fullmatch(r"[a-z0-9-]+\.(html|css|js|woff2|svg|webp)", name):
             return self.reply(404, {"error": "not found"})
         try:
             with open(os.path.join(WEB, name), "rb") as handle:
                 body = handle.read()
         except FileNotFoundError:
             return self.reply(404, {"error": "not found"})
-        kind = mimetypes.guess_type(name)[0] or "font/woff2"
+        kind = "image/webp" if name.endswith(".webp") else mimetypes.guess_type(name)[0] or "font/woff2"
         if kind.startswith("text/"):
             kind += "; charset=utf-8"
         return self.reply(status, body, kind)

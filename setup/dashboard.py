@@ -22,10 +22,11 @@ import urllib.parse
 import urllib.request
 
 import links
+import look
 import pages
 import store
 import tools
-from stack import Api, ApiError
+from stack import Api, ApiError, StepError
 
 env = os.environ.get
 SESSION_SECONDS = 12 * 3600
@@ -229,7 +230,7 @@ def keeper():
     alive = (store.load("shown/alive.json") or {}).get("when", 0)
     shown = {name: store.load(f"shown/{name}.json") for name in
              ("job", "history", "updates", "undo", "tasks", "plan", "now", "said", "backups", "waiting", "linked", "left")}
-    return {**shown, "on": "keeper" in chosen(), "awake": time.time() - alive < 30, "linking": sorted(LINKER.busy)}
+    return {**shown, "on": "keeper" in chosen(), "awake": time.time() - alive < 30, "linking": sorted(LINKER.busy), "look": look.is_on()}
 
 
 def log_lines():
@@ -390,6 +391,8 @@ class Handler(pages.Handler):
         username = self.door.knows(self.token())
         if not username:
             return self.reply(401, {"error": "login"})
+        if data.get("what") == "look":
+            return self.dress(username, data)
         linking = data.get("what") == "link"
         try:
             wanted = tools.chosen(data.get("tools", []))
@@ -409,6 +412,16 @@ class Handler(pages.Handler):
         leave({key: data[key] for key in WORDS if key in data})
         if data.get("action") == "options":
             LINKER.later([name for name in wanted if name not in chosen() and name in links.LINKS], username, password)
+        return self.reply(202, {"ok": True})
+
+    def dress(self, username, data):
+        if not self.checked(username, data):
+            return None
+        try:
+            look.wear(data.get("on") is True, username, str(data.get("password", ""))[:256], chosen())
+        except (StepError, ApiError, OSError, KeyError, StopIteration) as error:
+            print(f"look: {type(error).__name__}", flush=True)
+            return self.reply(502, {"error": "look"})
         return self.reply(202, {"ok": True})
 
     @staticmethod

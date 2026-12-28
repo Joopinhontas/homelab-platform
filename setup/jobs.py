@@ -178,9 +178,14 @@ class Job:
         while True:
             down = [name for name in services if not self.engine.running(name)]
             problems = [*down, *([] if down else self.stack().check())]
-            if not problems or time.monotonic() > deadline:
+            if not problems or time.monotonic() > deadline or any(map(self.falling, down)):
                 return problems
             time.sleep(5)
+
+    def falling(self, name):
+        """Docker has restarted it again and again: waiting longer is useless."""
+        found = self.engine.container(name)
+        return bool(found) and found.get("RestartCount", 0) >= 8
 
     def note(self, stage, **more):
         """What is written before each risky moment, to survive a power cut."""

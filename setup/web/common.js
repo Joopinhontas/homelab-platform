@@ -67,3 +67,23 @@ const fold = (id, title, ...content) => el("details", {
 }, el("summary", {}, title), content);
 
 const command = (text) => el("div", { class: "command" }, el("code", {}, text), copyButton(text, text));
+
+/* A picture of an app, with numbered frames. The numbers are explained in
+   words below it, and a click shows it larger. */
+function picture(id) {
+  const one = typeof SHOTS === "object" && SHOTS[id];
+  if (!one) return null;
+  const { file, width, height, alt, legend } = one[lang];
+  const image = (more) => el("img", { src: file, width, height, alt: t(alt, alt), ...more });
+  const larger = () => {
+    const box = el("dialog", { class: "larger", "aria-label": alt, onclose: () => box.remove(), onclick: (event) => event.target === box && box.close() },
+      image({ alt: "" }), el("div", { class: "actions" }, el("button", { class: "go", type: "button", onclick: () => box.close() }, t("Fermer", "Close"))));
+    document.body.append(box);
+    box.showModal();
+  };
+  return el("figure", { class: "shot" },
+    el("button", { type: "button", "aria-label": `${t("Agrandir :", "Enlarge:")} ${alt}`, onclick: larger }, image()),
+    el("figcaption", {},
+      el("ol", {}, legend.map((line) => el("li", {}, line))),
+      el("small", {}, one.app)));
+}

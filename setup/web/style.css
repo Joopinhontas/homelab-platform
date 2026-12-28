@@ -410,3 +410,20 @@ details p + p { margin: 0.5rem 0 1rem; }
 .word { padding: 0.2rem 0; border: 0; border-bottom: 2px dotted var(--signal); background: none; color: inherit; font-weight: inherit; cursor: help; }
 .word:hover, .word[aria-expanded="true"] { border-bottom-style: solid; }
 .meaning { display: block; max-width: 34rem; margin-top: 0.5rem; padding: 0.7rem 0.9rem; border-left: 3px solid var(--signal); background: var(--panel); color: var(--text); font-size: 0.95rem; font-weight: 400; }
+
+/* ---- Pictures of the apps ---- */
+
+dialog { width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; padding: 1.5rem; overflow: auto; border: 1.5px solid var(--edge); border-radius: 14px; background: var(--panel); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / 0.7); }
+.shot { max-width: 40rem; margin: 0.9rem 0 1.4rem; }
+.shot button { display: block; width: 100%; padding: 0; overflow: hidden; border: 1.5px solid var(--edge); border-radius: var(--round); background: var(--panel); cursor: zoom-in; }
+.shot button:hover { border-color: var(--text); }
+.shot img, .larger img { display: block; width: 100%; height: auto; }
+.shot figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.3rem 1.5rem; margin-top: 0.6rem; }
+.shot ol { display: grid; gap: 0.35rem; margin: 0; padding: 0; list-style: none; counter-reset: shot; }
+.shot li { display: flex; gap: 0.6rem; margin: 0; padding: 0; counter-increment: shot; }
+.shot li::before { content: counter(shot); flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--signal); color: var(--on-signal); font: 700 0.9rem/1.5rem system-ui, sans-serif; text-align: center; }
+.shot small { color: var(--soft); }
+.larger { width: min(76rem, calc(100vw - 1rem)); padding: 0.8rem; }
+.larger img { max-height: calc(100dvh - 7rem); object-fit: contain; }
+.larger .actions { margin-top: 0.8rem; }

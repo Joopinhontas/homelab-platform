@@ -1,0 +1,37 @@
+name: release
+
+# Pushing a tag such as v1.2.0 runs every check of the CI, builds the archive
+# and its SHA-256, then creates the release. Installed copies look for it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Pinned: this job can write to the repository.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: The tag, VERSION and CHANGELOG.md agree
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(tr -d '[:space:]' <VERSION)"
+          [ "$TAG" = "v$version" ] || { echo "Tag $TAG, but VERSION says $version"; exit 1; }
+          awk -v title="## $version" 'index($0, "## ") == 1 { on = (index($0, title) == 1); next } on' CHANGELOG.md >notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "No \"## $version\" part in CHANGELOG.md"; exit 1; }
+      - run: scripts/pack.sh dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file notes.md

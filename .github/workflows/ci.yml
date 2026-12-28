@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   terraform:
@@ -42,9 +46,14 @@ jobs:
           SONARR_API_KEY: test
           RECYCLARR_API_KEY: test
           WIREGUARD_PRIVATE_KEY: test
+          MOVIES_DIR: /tmp/movies
+          SHOWS_DIR: /tmp/shows
+          DOWNLOADS_DIR: /tmp/downloads
+          DATA_DIR: /tmp/data
         run: |
           docker compose -f docker-compose.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.vpn.yml -f docker-compose.gpu.yml config -q
+          docker compose --profile '*' -f docker-compose.yml -f docker-compose.folders.yml -f docker-compose.vpn.yml config -q
 
   shellcheck:
     runs-on: ubuntu-latest
@@ -60,7 +69,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s setup/tests -v
-      - run: node --check setup/web/app.js
+      - run: for file in setup/web/*.js; do node --check "$file"; done
+      - run: scripts/pack.sh /tmp/dist
 
   # Installs the media stack for real, twice, and checks every connection.
   install:
@@ -80,6 +90,19 @@ jobs:
           ARR_QUALITY: 4k
         run: ./install.sh --yes --lang fr
       - run: setup/tests/e2e.sh
+      - name: Another installation, with three folders on two disks
+        env:
+          ARR_MOVIES_DIR: /tmp/own/movies
+          ARR_SHOWS_DIR: /tmp/own/shows
+          ARR_DOWNLOADS_DIR: /dev/shm/downloads
+          HARDLINKS: "no"
+        run: |
+          docker compose --profile '*' down
+          mkdir -p /tmp/second /tmp/own/movies /tmp/own/shows /dev/shm/downloads
+          git archive HEAD | tar x -C /tmp/second
+          cd /tmp/second
+          ./install.sh --yes --lang en
+          setup/tests/e2e.sh
       - name: Logs
         if: failure()
-        run: docker compose ps -a && docker compose logs --tail 40
+        run: docker ps -a && docker compose logs --tail 40

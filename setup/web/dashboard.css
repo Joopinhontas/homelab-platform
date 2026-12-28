@@ -104,8 +104,6 @@ input[type="number"] { min-height: 2.9rem; margin-top: 0.4rem; padding: 0.4rem 0
 .outcome .small { margin-top: 0.8rem; }
 .reading .notice { grid-template-columns: 1fr; margin-top: 1.4rem; }
 
-dialog { width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; padding: 1.5rem; overflow: auto; border: 1.5px solid var(--edge); border-radius: 14px; background: var(--panel); color: var(--text); }
-dialog::backdrop { background: rgb(0 0 0 / 0.7); }
 dialog form { margin-top: 0; }
 dialog h2 { font-size: 1.35rem; font-weight: 800; font-stretch: 110%; }
 dialog p { margin-top: 0.7rem; }
