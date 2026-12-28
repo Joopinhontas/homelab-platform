@@ -6,6 +6,9 @@ name: arr-stack
 # Do not start this file by hand the first time. Run ./install.sh: it writes
 # the settings (.env), starts everything and connects the apps together.
 # Afterwards, the usual commands work: docker compose up -d, stop, logs...
+#
+# An app with a "profiles" line is optional. The ones you chose are listed in
+# COMPOSE_PROFILES, in .env.
 
 x-common: &common
   restart: unless-stopped
@@ -58,6 +61,7 @@ services:
   # It has no login, so it is reachable by the other containers only.
   flaresolverr:
     <<: *common
+    profiles: [flaresolverr]
     image: ghcr.io/flaresolverr/flaresolverr:latest
     container_name: flaresolverr
     environment:
@@ -97,6 +101,7 @@ services:
   # ---- Subtitles ----
   bazarr:
     <<: *common
+    profiles: [bazarr]
     image: lscr.io/linuxserver/bazarr:latest
     container_name: bazarr
     environment:
@@ -137,6 +142,7 @@ services:
   # ---- Keeps the quality profiles in line with the TRaSH Guides (every night) ----
   recyclarr:
     <<: *common
+    profiles: [recyclarr]
     image: ghcr.io/recyclarr/recyclarr:9
     container_name: recyclarr
     user: ${PUID:-1000}:${PGID:-1000}
@@ -151,6 +157,7 @@ services:
   # ---- Unpacks archived downloads so Radarr and Sonarr can import them ----
   unpackerr:
     <<: *common
+    profiles: [unpackerr]
     image: golift/unpackerr:latest
     container_name: unpackerr
     user: ${PUID:-1000}:${PGID:-1000}
@@ -211,7 +218,43 @@ services:
       SONARR_API_KEY: ${SONARR_API_KEY}
       PROWLARR_API_KEY: ${PROWLARR_API_KEY}
       BAZARR_API_KEY: ${BAZARR_API_KEY:-}
+      COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
+      STATE_DIR: /state
     volumes:
       - ./setup:/app:ro
+      # Leaves its requests to the keeper in one, reads the results in the other.
+      - ./state/inbox:/state/inbox
+      - ./state/shown:/state/shown:ro
     ports:
       - ${DASHBOARD_PORT:-8090}:8000
+
+  # ---- Keeper: updates, backups and upkeep tasks ----
+  # The only service that may talk to Docker, which makes it as powerful as the
+  # administrator of this computer (see SECURITY.md). So it has no port and no
+  # page: it only runs what is on a fixed list. ./install.sh can turn it off.
+  keeper:
+    <<: *common
+    profiles: [keeper]
+    image: python:3-alpine
+    container_name: keeper
+    command: python /app/keeper.py
+    init: true
+    user: ${PUID:-1000}:${PGID:-1000}
+    group_add:
+      - ${DOCKER_GID:-0}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      PYTHONDONTWRITEBYTECODE: "1"
+      PROJECT_DIR: ${PROJECT_DIR:-/project}
+      QBITTORRENT_PORT: ${QBITTORRENT_PORT:-8080}
+    volumes:
+      - ./setup:/app:ro
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+      # Same path on both sides, so that Docker finds the files it is told about.
+      - ${PROJECT_DIR:-/project}:${PROJECT_DIR:-/project}:ro
+      - ${PROJECT_DIR:-/project}/state:${PROJECT_DIR:-/project}/state

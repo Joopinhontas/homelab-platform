@@ -24,11 +24,15 @@ YES=0
 WEB_PORT="${SETUP_PORT:-8899}"
 DOCKER="docker"
 BEAT_PID=""
+JOB=""
+JOB_NAME=""
+GO=0
 
 # The settings live in .env. A variable of the same name set in this terminal
 # would silently win over it, so forget them.
 unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES DATA_DIR PUID PGID TZ
 unset MOVIES_DIR SHOWS_DIR DOWNLOADS_DIR MOVIES_PATH SHOWS_PATH DOWNLOADS_PATH LAN_IP PROJECT_DIR
+unset DOCKER_SOCK DOCKER_GID
 
 # ---- Words ----
 
@@ -54,6 +58,14 @@ Usage: ./install.sh [options]
   --lang fr|en    language
   --help          this text
 
+Once the stack is installed (the dashboard has the same buttons):
+  --update        new version of this project, then of the apps, with a backup
+                  and a way back if something breaks
+  --undo          put back the apps and settings from before the last update
+  --restore FILE  put a backup of the settings back (no FILE: list them)
+  --task NAME     disk, stuck, backup, heavy, seeded or orphans. The last two
+                  only show what they would delete: add --delete to do it.
+
 Variables read by --yes:
   ARR_USERNAME, ARR_PASSWORD   login used for every app (required)
   ARR_DATA_DIR                 one folder for everything (default: ./data)
@@ -64,6 +76,8 @@ Variables read by --yes:
   ARR_VPN_KEY                  ProtonVPN WireGuard key   (default: no VPN)
   ARR_VPN_COUNTRY              for example Switzerland
   ARR_VPN                      no: turn an existing VPN off
+  ARR_TOOLS                    optional apps, separated by commas
+                               (default: bazarr,recyclarr,unpackerr,flaresolverr,keeper)
 
 A VPN is strongly advised. Without ARR_VPN_KEY, your internet address is
 visible to everyone who shares the same file.
@@ -144,6 +158,18 @@ Update Docker: https://docs.docker.com/engine/install/"
 }
 
 compose() { $DOCKER compose --project-directory "$ROOT" "$@"; }
+
+docker_socket() { # where the keeper reaches Docker, seen by Docker itself
+  local address=""
+  if [ "$(uname -s)" = Linux ]; then
+    address="$($DOCKER context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null | head -n 1)" || true
+  fi
+  case "$address" in unix:///*) printf '%s' "${address#unix://}" ;; *) printf /var/run/docker.sock ;; esac
+}
+
+docker_group() { # the group that may use that socket, seen from a container
+  $DOCKER run --rm --network none -v "$(docker_socket):/socket" "$IMAGE" stat -c %g /socket 2>/dev/null || printf 0
+}
 
 # ---- What we know about this machine ----
 
@@ -333,6 +359,8 @@ do_folders_make() {
       if [ "$(id -u)" = 0 ]; then chown "$OWNER" "$folder/.keep"; fi
     fi
   done <<<"$1"
+  (umask 077 && mkdir -p "$ROOT/state/inbox" "$ROOT/state/shown" "$ROOT/state/private" "$ROOT/state/backups")
+  if [ "$(id -u)" = 0 ]; then chown -R "$OWNER" "$ROOT/state"; fi
   for app in qbittorrent/qBittorrent prowlarr radarr sonarr bazarr/config jellyfin seerr recyclarr; do
     mkdir -p "$ROOT/config/$app"
   done
@@ -426,6 +454,8 @@ do_pull() {
     pids="$pids $!"
   done
   for service in $pids; do wait "$service" || failed=1; done
+  # Used by the keeper to run compose. It is downloaded later if this fails.
+  case "$(saved COMPOSE_PROFILES)" in *keeper*) $DOCKER pull --quiet docker:cli >/dev/null 2>&1 || true ;; esac
   return "$failed"
 }
 
@@ -523,6 +553,7 @@ prepare_run() {
       printf "PUID='%s'\nPGID='%s'\n" "${OWNER%%:*}" "${OWNER##*:}"
       printf "TZ='%s'\nLAN_IP='%s'\nGPU='%s'\n" "$(time_zone)" "$LAN_IP" "$gpu"
       printf "DOCKER='%s'\n" "$DOCKER"
+      printf "DOCKER_SOCK='%s'\nDOCKER_GID='%s'\n" "$(docker_socket)" "$(docker_group)"
       printf "WEB_HOSTS='%s'\nHOME='%s'\nROOT='%s'\n" "$hosts" "${HOME:-}" "$ROOT"
       if [ -n "$locked" ]; then printf "FOLDERS_LOCKED='1'\nLOCKED_DIR='%s'\n" "$locked"; fi
       if [ -f "$ROOT/config/bazarr/config/config.yaml" ]; then
@@ -659,6 +690,10 @@ terminal_answers() {
   A_PASS="${ARR_PASSWORD:-}"
   A_KEY="${ARR_VPN_KEY:-}"
   A_COUNTRY="${ARR_VPN_COUNTRY:-$(saved VPN_COUNTRY)}"
+  A_TOOLS="${ARR_TOOLS-bazarr,recyclarr,unpackerr,flaresolverr,keeper}"
+  if [ -z "${ARR_TOOLS+set}" ] && grep -qs '^COMPOSE_PROFILES=' "$ROOT/.env"; then
+    A_TOOLS="$(saved COMPOSE_PROFILES)"
+  fi
   A_VPN=no
   if [ -n "$A_KEY" ]; then A_VPN=yes; fi
   case "$(saved COMPOSE_FILE)" in *vpn*) A_VPN=yes ;; esac
@@ -728,7 +763,7 @@ send_answers() {
   # of running programs. Meanwhile the assistant may ask to look at a folder.
   printf '%s\n' "lang=$UI_LANG" "audio=$A_AUDIO" "folders=$A_FOLDERS" "data_dir=$A_DIR" \
     "movies_dir=$A_MOVIES" "shows_dir=$A_SHOWS" "downloads_dir=$A_DOWNLOADS" \
-    "quality=$A_QUALITY" "username=$A_USER" "password=$A_PASS" "vpn=$A_VPN" "vpn_ack=yes" \
+    "quality=$A_QUALITY" "tools=$A_TOOLS" "username=$A_USER" "password=$A_PASS" "vpn=$A_VPN" "vpn_ack=yes" \
     "vpn_key=$A_KEY" "vpn_country=$A_COUNTRY" |
     $DOCKER exec -i "$ASSISTANT" python /app/submit.py &
   sender=$!
@@ -791,6 +826,51 @@ main_loop() {
   done
 }
 
+# ---- Updates and upkeep, from the terminal ----
+
+# The same code as the buttons of the dashboard, in a container of its own.
+job() {
+  $DOCKER run --rm --user "$OWNER" --group-add "$(docker_group)" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges -e PYTHONDONTWRITEBYTECODE=1 -e "PROJECT_DIR=$ROOT" \
+    -v "$(docker_socket):/var/run/docker.sock" -v "$ROOT:$ROOT" \
+    "$IMAGE" python "$ROOT/setup/jobs.py" start "$@"
+}
+
+run_job() {
+  [ -f "$ROOT/.env" ] || die "La stack n'est pas encore installée." "The stack is not installed yet."
+  case "$JOB" in
+    update)
+      job project
+      job apps
+      ;;
+    restore)
+      case "$JOB_NAME" in
+        config-*.tar.gz) ;;
+        *)
+          say "Tes sauvegardes :" "Your backups:"
+          find "$ROOT/state/backups" -name 'config-*.tar.gz' -exec basename {} \; | sort -r
+          exit 2
+          ;;
+      esac
+      confirm "Remettre $JOB_NAME ? Les réglages actuels sont sauvegardés avant." \
+        "Restore $JOB_NAME? The current settings are saved first." || exit 1
+      job restore "{\"backup\": \"${JOB_NAME//[!a-z0-9.-]/}\"}"
+      ;;
+    undo) job undo ;;
+    task)
+      case "$JOB_NAME" in
+        check | disk | stuck | backup | seeded | orphans | heavy) ;;
+        *) usage >&2; exit 2 ;;
+      esac
+      if [ "$GO" = 1 ]; then
+        job "$JOB_NAME" '{"go": true}'
+      else
+        job "$JOB_NAME"
+      fi
+      ;;
+  esac
+}
+
 # ---- Start ----
 
 while [ $# -gt 0 ]; do
@@ -802,6 +882,14 @@ while [ $# -gt 0 ]; do
       shift
       case "${1:-}" in fr | en) UI_LANG="$1" ;; *) usage >&2; exit 2 ;; esac
       ;;
+    --update) JOB=update ;;
+    --undo) JOB=undo ;;
+    --restore | --task)
+      JOB="${1#--}"
+      JOB_NAME="${2:-}"
+      [ $# -lt 2 ] || shift
+      ;;
+    --delete) GO=1 ;;
     --help | -h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -823,6 +911,10 @@ if [ -n "$(find "$RUN/alive" -mmin -1 2>/dev/null)" ]; then
     "The installation is already open in another window. Close it, wait a minute and try again."
 fi
 check_docker
+if [ -n "$JOB" ]; then
+  run_job
+  exit 0
+fi
 if [ "$MODE" = terminal ]; then terminal_answers; fi
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP

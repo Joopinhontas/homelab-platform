@@ -10,6 +10,7 @@ import re
 import shlex
 
 from folders import torrent_folders
+from tools import TOOLS
 from stack import PROFILES, Api, ApiError, Stack, StepError
 
 # Lesson, and the steps of the automatic installation that it replaces.
@@ -29,12 +30,12 @@ LESSONS = (
 )
 IDS = tuple(name for name, _ in LESSONS)
 SAVED = ("lang", "audio", "quality", "username", "vpn", "vpn_country",
-         "folders", "data_dir", "movies_dir", "shows_dir", "downloads_dir")
+         "folders", "tools", "data_dir", "movies_dir", "shows_dir", "downloads_dir")
 
 
 def to_save(raw, done):
     """What is kept on disk to go on later. No password and no key, ever."""
-    answers = {name: raw[name] for name in SAVED if isinstance(raw.get(name), (str, bool))}
+    answers = {name: raw[name] for name in SAVED if isinstance(raw.get(name), (str, bool, list))}
     return json.dumps({"answers": answers, "done": [name for name in IDS if name in done]})
 
 
@@ -213,8 +214,9 @@ def lessons(stack, layout, root, docker="docker"):
             [action("Ouvre Prowlarr et choisis l'accès.", "Open Prowlarr and choose how to sign in.", app="prowlarr", values=login),
              linked("Radarr", "radarr", 7878),
              linked("Sonarr", "sonarr", 8989),
-             action("Paramètres, Indexeurs : bouton +, puis FlareSolverr.", "Settings, Indexers: + button, then FlareSolverr.",
-                    app="prowlarr", path="/settings/indexers", values=[(both("Étiquettes", "Tags"), "flaresolverr"), (host_field, "http://flaresolverr:8191/")])]),
+             *([action("Paramètres, Indexeurs : bouton +, puis FlareSolverr.", "Settings, Indexers: + button, then FlareSolverr.",
+                       app="prowlarr", path="/settings/indexers", values=[(both("Étiquettes", "Tags"), "flaresolverr"), (host_field, "http://flaresolverr:8191/")])]
+               if "flaresolverr" in stack.tools else [])]),
         "recyclarr": (texts(
             both("Applique la qualité", "Apply the quality"),
             both("Remplir les profils de qualité de Radarr et Sonarr.", "Fill in the quality profiles of Radarr and Sonarr."),
@@ -289,7 +291,8 @@ def lessons(stack, layout, root, docker="docker"):
             [action("Si une application te semble bloquée, lis son journal.", "If an app looks stuck, read its log.",
                     f"{docker} compose logs --tail 20 radarr")]),
     }
-    return [{"id": name, "auto": name != "check", **content[name][0], "actions": content[name][1]} for name in IDS]
+    return [{"id": name, "auto": name != "check", **content[name][0], "actions": content[name][1]}
+            for name in IDS if name not in TOOLS or name in stack.tools]
 
 
 # ---- Checks ----
@@ -409,6 +412,8 @@ class Checks(Stack):
             self.differs(wrong, f"Prowlarr, {name}", "Prowlarr Server", found.get("prowlarrUrl"), "http://prowlarr:9696")
             self.differs(wrong, f"Prowlarr, {name}", f"{name} Server", found.get("baseUrl"), f"http://{name.lower()}:{port}")
             problems += wrong or self.answers_well(api, "/applications", have[name], f"Prowlarr, {name}")
+        if "flaresolverr" not in self.tools:
+            return problems
         proxies = [item for item in api("GET", "/indexerproxy") if item["implementation"] == "FlareSolverr"]
         if not proxies:
             return [*problems, missing("Il manque FlareSolverr dans Paramètres, Indexeurs.", "FlareSolverr is missing in Settings, Indexers.")]
@@ -499,7 +504,7 @@ class Checks(Stack):
             if not servers:
                 problems.append(missing(f"Seerr n'a pas de serveur {name} avec le nom d'hôte « {kind} ».", f"Seerr has no {name} server with the hostname \"{kind}\"."))
                 continue
-            self.differs(problems, f"Seerr, {name}", "Quality Profile", servers[0].get("activeProfileName"), self.profile)
+            self.differs(problems, f"Seerr, {name}", "Quality Profile", servers[0].get("activeProfileName"), self.profile_in(getattr(self, kind))["name"])
             self.differs(problems, f"Seerr, {name}", "Root Folder", servers[0].get("activeDirectory"), root)
             if not servers[0].get("isDefault"):
                 problems.append(missing(f"Seerr : coche {name} comme serveur par défaut.", f"Seerr: tick {name} as the default server."))

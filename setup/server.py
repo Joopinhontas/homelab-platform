@@ -19,8 +19,9 @@ import urllib.parse
 import folders
 import guide
 import pages
+import tools
 from folders import Invalid
-from stack import ApiError, StepError, bazarr_conf, qbittorrent_conf
+from stack import ApiError, StepError, bazarr_conf, parse_env, qbittorrent_conf
 
 RUN = "/run/setup"
 PORTS = {
@@ -72,18 +73,6 @@ def write(name, text):
     os.replace(path + ".tmp", path)
 
 
-def parse_env(text):
-    values = {}
-    for line in text.splitlines():
-        match = re.match(r"([A-Z][A-Z0-9_]*)=(.*)$", line)
-        if match:
-            value = match.group(2).strip()
-            if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
-                value = value[1:-1]
-            values[match.group(1)] = value
-    return values
-
-
 def wireguard_key(text):
     """Accepts the key alone, or the whole file given by ProtonVPN."""
     match = re.search(r"^\s*PrivateKey\s*=\s*(\S+)", text, re.M)
@@ -103,6 +92,10 @@ def validate(raw, saved_key=""):
         answers[name] = get(name)
         if answers[name] not in allowed:
             raise Invalid(name, "Choisis une réponse.", "Pick an answer.")
+    try:
+        answers["tools"] = tools.chosen(raw.get("tools", tools.INCLUDED))
+    except ValueError:
+        raise Invalid("tools", "Outil inconnu.", "Unknown tool.") from None
     answers["username"] = get("username").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,31}", answers["username"]):
         raise Invalid(
@@ -158,6 +151,7 @@ def render_env(answers, host, keys, current):
         files.append("docker-compose.folders.yml")
     values = {
         "COMPOSE_FILE": ":".join(files),
+        "COMPOSE_PROFILES": ",".join(answers["tools"]),
         "PUID": host["PUID"],
         "PGID": host["PGID"],
         "TZ": host["TZ"],
@@ -171,6 +165,8 @@ def render_env(answers, host, keys, current):
     values["BAZARR_API_KEY"] = keys.get("bazarr", "")
     values["LAN_IP"] = host.get("LAN_IP", "")
     values["PROJECT_DIR"] = host.get("ROOT", "")
+    values["DOCKER_SOCK"] = host.get("DOCKER_SOCK", "")
+    values["DOCKER_GID"] = host.get("DOCKER_GID", "")
     if answers["vpn"]:
         values["WIREGUARD_PRIVATE_KEY"] = answers["vpn_key"]
         values["VPN_COUNTRY"] = answers["vpn_country"]
@@ -202,10 +198,7 @@ class Assistant:
         self.host = parse_env(read("host.env"))
         self.current = parse_env(read("current.env"))
         self.phase, self.error, self.warnings = "questions", None, []
-        self.steps = [
-            {"id": key, "fr": fr, "en": en, "status": "waiting", "note": ""}
-            for key, fr, en in STEPS
-        ]
+        self.steps = self.plan(tools.INCLUDED)
         # Bazarr has no variable for its key: it is read from its settings, or
         # written there before the first start.
         self.bazarr_key = self.host.get("BAZARR_KEY") or secrets.token_hex(16)
@@ -219,6 +212,15 @@ class Assistant:
         self.saved_guide = guide.from_save(read("guide.saved"))
         self.job = None  # answers, environment, stack and folders of this run
         self.lessons, self.done, self.busy, self.problems = [], set(), "", []
+
+    @staticmethod
+    def plan(chosen):
+        """The steps, without those of the apps that were left out."""
+        return [
+            {"id": key, "fr": fr, "en": en, "status": "waiting", "note": ""}
+            for key, fr, en in STEPS
+            if key not in tools.TOOLS or key in chosen
+        ]
 
     # ---- Requests to install.sh ----
 
@@ -353,10 +355,11 @@ class Assistant:
             "gpu": self.host.get("GPU") == "1",
             "root": self.host.get("ROOT", ""),
             "locked": self.locked,
+            "tools": {"included": tools.INCLUDED},
             "resume": self.saved_guide,
             "guide": self.phase == "guided" and {
                 "lessons": self.lessons,
-                "done": [name for name in guide.IDS if name in self.done],
+                "done": [one["id"] for one in self.lessons if one["id"] in self.done],
                 "busy": self.busy,
                 "problems": self.problems,
                 "vpn": self.job["answers"]["vpn"],
@@ -373,6 +376,8 @@ class Assistant:
                 "shows_dir": saved.get("SHOWS_DIR", ""),
                 "downloads_dir": saved.get("DOWNLOADS_DIR", ""),
                 "vpn": "vpn" in saved.get("COMPOSE_FILE", ""),
+                # An installation from before this setting had all of them.
+                "tools": saved.get("COMPOSE_PROFILES", ",".join(tools.INCLUDED)).split(","),
                 "vpn_country": saved.get("VPN_COUNTRY", ""),
                 "vpn_key_known": bool(saved.get("WIREGUARD_PRIVATE_KEY")),
             },
@@ -411,8 +416,7 @@ class Assistant:
 
     def begin(self, job):
         self.job, self.error, self.warnings = job, None, []
-        for step in self.steps:
-            step.update(status="waiting", note="")
+        self.steps = self.plan(job["answers"]["tools"])
         self.phase = "installing"
         write("guide", "")  # nothing left to go on with later
         threading.Thread(target=self.install, args=(job,), daemon=True).start()
@@ -482,8 +486,7 @@ class Assistant:
                 job["stack"], layout, self.host.get("ROOT", ""), self.host.get("DOCKER", "docker")
             )
             self.write_settings(job["answers"], job["stack"], job["env"])
-            for step in self.steps:
-                step.update(status="waiting", note="")
+            self.steps = self.plan(job["answers"]["tools"])
             self.phase, self.busy = "guided", "resume" if resumed else ""
             self.save_guide()
         if resumed:
@@ -495,7 +498,7 @@ class Assistant:
     def look_again(self, before):
         """After a restart: trusts what is there, not what was written down."""
         try:
-            for name in guide.IDS[:-1]:
+            for name in [one["id"] for one in self.lessons][:-1]:
                 problems = self.look(name)
                 if problems:
                     if name in before and not self.problems:
@@ -535,7 +538,7 @@ class Assistant:
 
     def work(self, name, how):
         """Checks one lesson, or does it. The page follows in /api/state."""
-        if name not in guide.IDS or how not in ("verify", "do") or (name, how) == ("check", "do"):
+        if name not in [one["id"] for one in self.lessons] or how not in ("verify", "do") or (name, how) == ("check", "do"):
             raise ValueError(name)
         with self.lock:
             if self.phase != "guided" or self.busy:

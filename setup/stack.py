@@ -16,8 +16,11 @@ import urllib.parse
 import urllib.request
 
 from folders import torrent_folders
+from tools import INCLUDED
 
 PROFILES = {"1080p": "HD 1080p", "4k": "Ultra HD 4K"}
+# Those that Radarr and Sonarr bring themselves, when Recyclarr is left out.
+BUILT_IN = {"HD 1080p": "HD-1080p", "Ultra HD 4K": "Ultra-HD"}
 
 # Release names that carry French audio, and French subtitles only.
 FRENCH_AUDIO = (
@@ -60,6 +63,18 @@ class ApiError(Exception):
         self.status, self.body = status, body
         path = urllib.parse.urlsplit(url).path
         super().__init__(f"{method} {path}: HTTP {status} {body[:300]}")
+
+
+def parse_env(text):
+    values = {}
+    for line in text.splitlines():
+        match = re.match(r"([A-Z][A-Z0-9_]*)=(.*)$", line)
+        if match:
+            value = match.group(2).strip()
+            if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            values[match.group(1)] = value
+    return values
 
 
 class Api:
@@ -192,6 +207,7 @@ class Stack:
         self.movies, self.shows = layout["MOVIES_PATH"], layout["SHOWS_PATH"]
         self.downloads = layout["DOWNLOADS_PATH"]
         self.torrents = torrent_folders(layout["SETUP_FOLDERS"], self.downloads)
+        self.tools = set(answers.get("tools", INCLUDED))
         self.movable = False
         self.keys, self.ports, self.lan_ip = keys, ports, lan_ip
         self.host = host
@@ -208,6 +224,17 @@ class Stack:
         )
         api.app = name
         return api
+
+    def profile_in(self, api):
+        """The quality profile to use: Recyclarr's, or the app's own."""
+        there = {item["name"]: item for item in api("GET", "/qualityprofile")}
+        found = there.get(self.profile) or there.get(BUILT_IN[self.profile])
+        if not found:
+            raise StepError(
+                f"Le profil de qualité « {self.profile} » a disparu.",
+                f"The \"{self.profile}\" quality profile is gone.",
+            )
+        return found
 
     # ---- qBittorrent ----
 
@@ -378,6 +405,8 @@ class Stack:
         )
         self._save(api, "/downloadclient", client, "qBittorrent")
         self._custom_formats(api)
+        if "recyclarr" not in self.tools:
+            self._prefer_language(api, [*PROFILES.values(), *BUILT_IN.values()])
 
     def setup_radarr(self):
         self._setup_arr(
@@ -390,24 +419,28 @@ class Stack:
     def setup_language(self):
         """Language preference, once Recyclarr has created the profiles."""
         for api in (self.radarr, self.sonarr):
-            found = 0
-            for profile in api("GET", "/qualityprofile"):
-                if profile["name"] not in PROFILES.values():
-                    continue
-                found += 1
-                for item in profile["formatItems"]:
-                    if item["name"] in SCORES[self.audio]:
-                        item["score"] = SCORES[self.audio][item["name"]]
-                if "language" in profile:
-                    # Any language: the scores above decide.
-                    profile["language"] = {"id": -1, "name": "Any"}
-                api("PUT", f"/qualityprofile/{profile['id']}", profile)
-            if found != len(PROFILES):
+            if self._prefer_language(api, PROFILES.values()) != len(PROFILES):
                 raise StepError(
                     "Recyclarr n'a pas créé les profils de qualité.",
                     "Recyclarr did not create the quality profiles.",
                     "docker compose exec recyclarr recyclarr sync",
                 )
+
+    def _prefer_language(self, api, names):
+        """Returns how many of these profiles exist."""
+        found = 0
+        for profile in api("GET", "/qualityprofile"):
+            if profile["name"] not in names:
+                continue
+            found += 1
+            for item in profile["formatItems"]:
+                if item["name"] in SCORES[self.audio]:
+                    item["score"] = SCORES[self.audio][item["name"]]
+            if "language" in profile:
+                # Any language: the scores above decide.
+                profile["language"] = {"id": -1, "name": "Any"}
+            api("PUT", f"/qualityprofile/{profile['id']}", profile)
+        return found
 
     # ---- Prowlarr ----
 
@@ -426,6 +459,11 @@ class Stack:
                 },
             )
             self._save(api, "/applications", app, name)
+        if "flaresolverr" not in self.tools:
+            for proxy in api("GET", "/indexerproxy"):
+                if proxy["implementation"] == "FlareSolverr":
+                    api("DELETE", f"/indexerproxy/{proxy['id']}")
+            return
         # Prowlarr uses FlareSolverr only for indexers that carry this tag.
         tags = {tag["label"]: tag["id"] for tag in api("GET", "/tag")}
         if "flaresolverr" not in tags:
@@ -723,9 +761,7 @@ class Stack:
         api("POST", "/settings/initialize")
 
     def _seerr_app(self, api, kind, arr, port, root):
-        profile = next(
-            item for item in arr("GET", "/qualityprofile") if item["name"] == self.profile
-        )
+        profile = self.profile_in(arr)
         server = {
             "name": kind.capitalize(),
             "hostname": kind,
@@ -794,15 +830,15 @@ class Stack:
                 time.sleep(1.5)
             return False
 
-        test("Bazarr > Radarr, Sonarr", bazarr)
+        if "bazarr" in self.tools:
+            test("Bazarr > Radarr, Sonarr", bazarr)
 
         def seerr():
             api = Api(self.host("http://seerr:5055") + "/api/v1")
-            api(
-                "POST",
-                "/auth/jellyfin",
-                {"username": self.username, "password": self.password},
-            )
+            if self.keys.get("seerr"):
+                api.headers["X-Api-Key"] = self.keys["seerr"]
+            else:
+                api("POST", "/auth/jellyfin", {"username": self.username, "password": self.password})
             for kind, port in (("radarr", 7878), ("sonarr", 8989)):
                 result = api(
                     "POST",
@@ -815,7 +851,7 @@ class Stack:
                         "baseUrl": "",
                     },
                 )
-                if self.profile not in [p["name"] for p in result["profiles"]]:
+                if self.profile_in(getattr(self, kind))["name"] not in [p["name"] for p in result["profiles"]]:
                     return False
             return all(lib["enabled"] for lib in api("GET", "/settings/jellyfin/library"))
 
