@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media stack: installation</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <span class="brand">Media stack</span>
+  <div class="langs" role="group" aria-label="Language / Langue">
+    <button type="button" data-lang="fr" lang="fr">Français</button>
+    <button type="button" data-lang="en" lang="en">English</button>
+  </div>
+</header>
+<div class="stage">
+  <!-- Film leader: the countdown shown before a movie starts. -->
+  <div class="leader" aria-hidden="true">
+    <svg viewBox="0 0 400 400">
+      <path id="sweep" class="sweep" d=""/>
+      <path class="cross" d="M200 0V400M0 200H400"/>
+      <circle class="ring" cx="200" cy="200" r="168"/>
+      <circle class="ring" cx="200" cy="200" r="150"/>
+    </svg>
+    <span id="count"></span>
+  </div>
+  <main id="screen" tabindex="-1"></main>
+</div>
+<p id="live" class="hidden" role="status" aria-live="polite"></p>
+<noscript><p class="noscript">This page needs JavaScript. You can also run ./install.sh --terminal</p></noscript>
+</body>
+</html>
