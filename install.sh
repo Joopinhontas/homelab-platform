@@ -467,6 +467,8 @@ do_up() {
   printf '[%s]\n' "$list" >"$ROOT/state/shown/tools.json" # read by the dashboard
   if [ "$(id -u)" = 0 ]; then chown "$OWNER" "$ROOT/state/shown/tools.json"; fi
   compose up -d --remove-orphans || return 1
+  # They read their files at their start: a second run may bring new ones.
+  case "$(saved COMPOSE_PROFILES)" in *keeper*) compose restart -t 3 dashboard keeper ;; *) compose restart -t 3 dashboard ;; esac
   # The assistant joins the apps, to talk to them by name.
   $DOCKER network connect "$NETWORK" "$ASSISTANT" 2>/dev/null || true
 }
@@ -479,6 +481,12 @@ do_options() {
     list="$list${list:+, }\"$name\""
   done
   job options "{\"tools\": [$list]}"
+}
+
+do_login() { # Lire takes a hash of your password: see setup/lire_login.py
+  local name hashed
+  { read -r name; read -r hashed; } <<<"$1"
+  compose exec -T lire python -c "$(cat "$ROOT/setup/lire_login.py")" "$name" "$hashed"
 }
 
 do_recyclarr() { compose exec -T recyclarr recyclarr sync; }
@@ -494,7 +502,7 @@ serve_request() {
   argument="$(cat "$RUN/argument" 2>/dev/null || true)"
   rm -f "$RUN/request" "$RUN/argument"
   case "$word" in
-    folders | folders_make | files | inspect | state | pull | up | options | recyclarr | vainfo) ;;
+    folders | folders_make | files | inspect | state | pull | up | options | login | recyclarr | vainfo) ;;
     *) return 0 ;;
   esac
   # In a subshell of its own, so that the first command that fails stops it.

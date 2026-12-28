@@ -8,6 +8,7 @@ replaces both of them while it runs.
 """
 
 import concurrent.futures
+import contextlib
 import io
 import json
 import os
@@ -633,6 +634,9 @@ class Job:
             self.compose("up", "-d")
             for tool in removed:
                 self.remove_tool(tool)
+            if "music" in removed:
+                with contextlib.suppress(ApiError, OSError):
+                    self.stack().unlink_lidarr()
             if "recyclarr" in added:
                 self.engine.execute("recyclarr", ["recyclarr", "sync"], timeout=300)
             self.step("options", "done")

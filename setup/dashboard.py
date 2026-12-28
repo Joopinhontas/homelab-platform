@@ -251,6 +251,10 @@ def leave(request):
 WORDS = ("what", "action", "idle", "backup", "tools", "tool", "go", "search", "task", "on", "every", "at", "limits", "confirmed")
 
 
+def lend(app, username, hashed):
+    leave({"what": "login", "app": app, "username": username, "hash": hashed})
+
+
 class Linker:
     """Creates your account in a tool that was just added, and connects it.
 
@@ -285,7 +289,7 @@ class Linker:
 
     def link(self, name, username, password):
         try:
-            links.connect(name, username, password, env)
+            links.connect(name, username, password, env, lend)
             leave({"what": "linked", "tool": name, "ok": True})
         except Exception as error:  # shown on the page, with a way to retry
             said = str(getattr(error, "fr", "") or f"{type(error).__name__}: {error}")

@@ -145,6 +145,10 @@ class Keeper:
             if data.get("tool") in tools.TOOLS:
                 done[data["tool"]] = {"ok": data.get("ok") is True, "why": str(data.get("why", ""))[:300], "when": int(self.now())}
                 store.save("shown/linked.json", done)
+        elif what == "login":
+            # Only Lire needs it, and its script checks both words again.
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "lire_login.py"), encoding="utf-8") as handle:
+                self.engine.execute("lire", ["python", "-c", handle.read(), str(data["username"])[:64], str(data["hash"])[:120]])
         elif what == "cancel":
             self.wait(None)
         elif what == "job" and data.get("action") == "update":

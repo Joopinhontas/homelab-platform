@@ -178,7 +178,7 @@ def render_env(answers, host, keys, current):
     # For the dashboard only.
     values["BAZARR_API_KEY"] = keys.get("bazarr", "")
     # Options: made once, kept for ever, used only when they are turned on.
-    for name in ("LIDARR_API_KEY", "LIRE_PASSWORD", "LIRE_SECRET"):
+    for name in ("LIDARR_API_KEY", "LIRE_PASSWORD", "LIRE_SECRET", "PORTAINER_TOKEN"):
         values[name] = current.get(name) or secrets.token_hex(16)
     values["LAN_IP"] = host.get("LAN_IP", "")
     values["PROJECT_DIR"] = host.get("ROOT", "")
@@ -486,7 +486,7 @@ class Assistant:
         for name in added:
             self.note(step, tools.TOOLS[name].name, tools.TOOLS[name].name)
             try:
-                links.connect(name, answers["username"], answers["password"], self.setting)
+                links.connect(name, answers["username"], answers["password"], self.setting, self.lend)
             except Exception:  # any app, any reason: the rest works
                 traceback.print_exc()
                 wrong.append(tools.TOOLS[name].name)
@@ -496,6 +496,11 @@ class Assistant:
                 "en": f"Everything works, except the extra tools ({', '.join(wrong)}). Finish in the Tools tab of the dashboard.",
             }]
             self.note(step, "à finir dans Outils", "to finish in Tools")
+
+    def lend(self, app, username, hashed):
+        code, said = self.ask_host("login", f"{username}\n{hashed}")
+        if code:
+            raise StepError(f"{app} n'a pas pris ton mot de passe.", f"{app} did not take your password.", said)
 
     def setting(self, name, default=""):
         return self.current.get(name, default)
