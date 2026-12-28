@@ -15,7 +15,7 @@ RUN="$ROOT/.setup"
 ASSISTANT="arr-setup"
 IMAGE="python:3-alpine"
 NETWORK="arr-stack_default"
-SERVICES="dashboard seerr jellyfin prowlarr radarr sonarr bazarr qbittorrent torrent"
+SERVICES="dashboard seerr jellyfin prowlarr radarr sonarr bazarr qbittorrent torrent lire kavita audiobookshelf lidarr navidrome portainer"
 
 UI_LANG=""
 MODE="web"
@@ -210,6 +210,8 @@ default_port() {
     seerr) echo 5055 ;; jellyfin) echo 8096 ;; prowlarr) echo 9696 ;;
     radarr) echo 7878 ;; sonarr) echo 8989 ;; bazarr) echo 6767 ;;
     qbittorrent) echo 8080 ;; torrent) echo 6881 ;; dashboard) echo 8090 ;;
+    lire) echo 8160 ;; kavita) echo 5000 ;; audiobookshelf) echo 13378 ;;
+    lidarr) echo 8686 ;; navidrome) echo 4533 ;; portainer) echo 9000 ;;
   esac
 }
 
@@ -460,9 +462,23 @@ do_pull() {
 }
 
 do_up() {
+  local name list=""
+  for name in $(saved COMPOSE_PROFILES | tr ',' ' '); do list="$list${list:+, }\"$name\""; done
+  printf '[%s]\n' "$list" >"$ROOT/state/shown/tools.json" # read by the dashboard
+  if [ "$(id -u)" = 0 ]; then chown "$OWNER" "$ROOT/state/shown/tools.json"; fi
   compose up -d --remove-orphans || return 1
   # The assistant joins the apps, to talk to them by name.
   $DOCKER network connect "$NETWORK" "$ASSISTANT" 2>/dev/null || true
+}
+
+# The same job as the Tools tab of the dashboard. Only known names get through.
+do_options() {
+  local name list=""
+  for name in $1; do
+    case "$name" in *[!a-z]*) return 1 ;; esac
+    list="$list${list:+, }\"$name\""
+  done
+  job options "{\"tools\": [$list]}"
 }
 
 do_recyclarr() { compose exec -T recyclarr recyclarr sync; }
@@ -478,7 +494,7 @@ serve_request() {
   argument="$(cat "$RUN/argument" 2>/dev/null || true)"
   rm -f "$RUN/request" "$RUN/argument"
   case "$word" in
-    folders | folders_make | files | inspect | state | pull | up | recyclarr | vainfo) ;;
+    folders | folders_make | files | inspect | state | pull | up | options | recyclarr | vainfo) ;;
     *) return 0 ;;
   esac
   # In a subshell of its own, so that the first command that fails stops it.

@@ -1,7 +1,7 @@
 "use strict";
 
-/* The dashboard: shortcuts, cheat sheet and guides.
-   Needs common.js, map.js and guides.js. */
+/* The dashboard: home, upkeep, tools, and what there is to learn.
+   Needs common.js, words.js, map.js, guides.js and upkeep.js. */
 
 const screen = $("screen");
 let info = null; // ports and addresses, open to the house
@@ -20,6 +20,14 @@ const apps = {
   flaresolverr: ["FlareSolverr", () => t("Passe la page Cloudflare de certains sites", "Gets past the Cloudflare page of some sites")],
   recyclarr: ["Recyclarr", () => t("Règle la qualité d'image chaque nuit", "Sets the picture quality every night")],
   unpackerr: ["Unpackerr", () => t("Décompresse les archives", "Unpacks archives")],
+  lire: ["Lire", () => t("Demander un manga, une BD ou un livre", "Ask for a manga, a comic or a book")],
+  kavita: ["Kavita", () => t("Lire", "Read")],
+  audiobookshelf: ["Audiobookshelf", () => t("Écouter tes livres audio et podcasts", "Listen to your audiobooks and podcasts")],
+  navidrome: ["Navidrome", () => t("Écouter ta musique", "Listen to your music")],
+  lidarr: ["Lidarr", () => t("Cherche et range la musique", "Finds and sorts music")],
+  portainer: ["Portainer", () => t("Voir les conteneurs", "See the containers")],
+  dashboard: ["Dashboard", () => t("Cette page", "This page")],
+  keeper: ["Keeper", () => t("Met à jour et entretient", "Updates and looks after everything")],
 };
 const nameOf = (id) => apps[id][0];
 const address = (id, host = location.hostname) => `http://${host.includes(":") && host[0] !== "[" ? `[${host}]` : host}:${info.ports[id]}`;
@@ -41,6 +49,8 @@ function drawMap() {
   const states = {};
   for (const [id, node] of Object.entries(network.nodes)) {
     if (id === "gluetun" && !info.vpn) continue;
+    const owner = info.catalogue.find((one) => one.services.includes(id));
+    if (owner && !info.tools.includes(owner.id)) continue;
     const known = status?.online?.[id];
     states[id] = known === undefined ? "waiting" : known ? "on" : "failed";
     if (info.ports[id]) Object.assign(node, { href: address(id), target: "_blank", rel: "noopener" });
@@ -52,7 +62,7 @@ function row(id) {
   const known = status?.online?.[id];
   const [icon, word] = known === undefined ? ["waiting", t("vérification", "checking")]
     : known ? ["done", t("en ligne", "online")] : ["failed", t("hors ligne", "offline")];
-  const enter = () => { network.point([id]); network.watch(id); };
+  const enter = () => { network.point([id]); network.watch(network.nodes[id] ? id : null); };
   const leave = () => { network.point(); network.watch(null); };
   return el("li", { class: `app ${icon}`, onmouseenter: enter, onmouseleave: leave, onfocusin: enter, onfocusout: leave },
     el("div", {},
@@ -61,35 +71,53 @@ function row(id) {
     el("span", { class: "state" }, mark(icon), word));
 }
 
-function home() {
+/* One sentence: all is well, or what is wrong and the button that fixes it. */
+function health() {
   const online = status?.online || {};
   const down = Object.keys(online).filter((id) => !online[id]);
-  const count = Object.keys(online).length;
-  const list = (title, ids) => [el("h2", {}, title), el("ul", { class: "apps" }, ids.map(row))];
+  if (!status) return { title: t("Je regarde si tout va bien", "Checking that all is well") };
+  if (info.job?.state === "running" && info.job.steps.length) {
+    return { title: t("Travail en cours", "Work in progress"), lead: jobs[info.job.action]?.(), go: ["#upkeep", t("Suivre", "Follow it")] };
+  }
+  if (down.length) {
+    return {
+      title: down.length === 1 ? t(`${nameOf(down[0])} ne répond pas`, `${nameOf(down[0])} does not answer`) : t(`${down.length} applications ne répondent pas`, `${down.length} apps do not answer`),
+      lead: t("Juste après un démarrage, attends deux minutes.", "Right after a start, wait two minutes."),
+      go: info.tools.includes("keeper") ? ["#repair", t("Relancer les applications", "Restart the apps")] : ["#trouble", t("Voir quoi faire", "See what to do")],
+    };
+  }
+  if (status.sources === 0) {
+    return { title: t("Il manque tes sources", "Your sources are missing"), lead: t("Sans elles, aucune recherche ne trouve rien. Deux minutes suffisent.", "Without them, no search finds anything. It takes two minutes."), go: ["#sources", t("Ajouter mes sources", "Add my sources")] };
+  }
+  const [alert] = Object.entries(info.alerts);
+  if (alert) return { title: alert[0] === "disk" ? t("Le disque se remplit", "The disk is filling up") : t("Un point à regarder", "One thing to look at"), lead: both(alert[1]), go: ["#upkeep", t("Voir l'entretien", "Open upkeep")] };
+  return { title: t("Tout va bien", "All is well"), good: true };
+}
+
+function home() {
+  const now = health();
+  const daily = ["lire", "kavita", "audiobookshelf", "navidrome"].filter((id) => info.ports[id] > 0);
+  const rest = ["prowlarr", "radarr", "sonarr", "bazarr", "qbittorrent", "lidarr", "portainer", ...(info.vpn ? ["gluetun"] : []), "flaresolverr", "recyclarr", "unpackerr"]
+    .filter((id) => info.ports[id] > 0 || status?.online?.[id] !== undefined);
+  const door = (id, label) => outside(address(id), label);
+  const [ask_, watch] = [door("seerr", t("Demander un film ou une série", "Ask for a movie or a show")), door("jellyfin", t("Regarder", "Watch"))];
+  ask_.className = now.go ? "back" : "go";
+  watch.className = "back";
   return [
-    el("h1", { class: "display" }, !status ? t("Je vérifie tes applications", "Checking your apps")
-      : down.length === 0 ? t("Tout est en ligne", "Everything is online")
-      : down.length === 1 ? t(`${nameOf(down[0])} ne répond pas`, `${nameOf(down[0])} does not answer`)
-      : t(`${down.length} applications ne répondent pas`, `${down.length} apps do not answer`)),
-    down.length > 0
-      ? el("p", { class: "lead" }, t("Après un démarrage, attends deux minutes. Sinon, suis le guide ", "After a start, wait two minutes. Otherwise, follow the guide "),
-        el("a", { href: "#trouble" }, t("Dépannage", "Something is wrong")), ".")
-      : el("p", { class: "lead" }, t("Garde cette page en favori, tout part d'ici.", "Bookmark this page, everything starts here.")),
-    count > 0 && el("p", { class: "tally" }, t(`${count - down.length} applications en ligne sur ${count}`, `${count - down.length} apps online out of ${count}`)),
-    status?.sources === 0 && el("section", { class: "first" },
-      el("h2", {}, t("Dernière étape : ajoute tes sources", "Last step: add your sources")),
-      el("p", {}, t("Sans elles, aucune recherche ne trouve rien. Deux minutes suffisent.", "Without them, no search finds anything. It takes two minutes.")),
-      el("a", { class: "go", href: "#sources" }, t("Ajouter mes sources", "Add my sources"))),
-    list(t("Tous les jours", "Every day"), ["seerr", "jellyfin"]),
-    list(t("Réglages", "Settings"), ["prowlarr", "radarr", "sonarr", "qbittorrent", "bazarr"]),
-    list(t("En coulisses, rien à ouvrir", "Behind the scenes, nothing to open"),
-      [...(info.vpn ? ["gluetun"] : []), "flaresolverr", "recyclarr", "unpackerr"]),
+    el("h1", { class: "display" }, now.title),
+    now.lead && el("p", { class: "lead" }, now.lead),
+    now.go && el("div", { class: "actions" }, el("a", { class: "go", href: now.go[0] }, now.go[1])),
+    el("div", { class: "actions doors" }, ask_, watch),
+    daily.length > 0 && el("ul", { class: "apps" }, daily.map(row)),
+    now.good && info.updates > 0 && el("p", { class: "news" }, mark("waiting"),
+      el("a", { href: "#upkeep" }, info.updates > 1 ? t(`${info.updates} mises à jour disponibles`, `${info.updates} updates available`) : t("Une mise à jour disponible", "One update available"))),
+    fold("all", t("Toutes les applications", "All the apps"), el("ul", { class: "apps" }, rest.map(row))),
   ];
 }
 
 /* ---- Cheat sheet ---- */
 
-function signIn() {
+function signIn(title, lead) {
   const username = el("input", { type: "text", id: "username", autocomplete: "username", autocapitalize: "none", spellcheck: "false" });
   const password = el("input", { type: "password", id: "password", autocomplete: "current-password",
     onfocus: () => network.lids("shut"), onblur: () => network.lids("open"), // the owl does not watch
@@ -122,9 +150,7 @@ function signIn() {
   el("div", { class: "field" }, el("label", { class: "name", for: "password" }, t("Mot de passe", "Password")), password),
   el("div", { class: "actions" }, go));
   return [
-    el("h1", {}, t("Aide-mémoire", "Cheat sheet")),
-    el("p", { class: "lead" }, t("Il contient tes clés. Connecte-toi avec l'identifiant choisi à l'installation.",
-      "It holds your keys. Sign in with the username chosen during the installation.")),
+    el("h1", {}, title), el("p", { class: "lead" }, lead),
     form,
     el("p", { class: "hint after" }, el("a", { href: "#password" }, t("Mot de passe oublié", "Forgotten password"))),
   ];
@@ -161,7 +187,7 @@ function cheatSheet() {
   const folder = { movies: t("Films", "Movies"), shows: t("Séries", "Shows"), downloads: t("Téléchargements", "Downloads") };
   return [
     el("div", { class: "top" }, el("h1", {}, t("Aide-mémoire", "Cheat sheet")),
-      el("button", { type: "button", class: "small", onclick: async () => { sheet = null; await ask("/api/logout", {}); draw(); } }, t("Se déconnecter", "Sign out"))),
+      el("button", { type: "button", class: "small", onclick: async () => { sheet = kept = null; await ask("/api/logout", {}); draw(); } }, t("Se déconnecter", "Sign out"))),
     part(t("Connexion", "Login"),
       el("dl", { class: "summary" },
         el("dt", {}, t("Identifiant", "Username")), el("dd", {}, sheet.username),
@@ -197,9 +223,10 @@ function cheatSheet() {
 
 /* **bold**, `code`, [text](address) and {app}: nothing else, built as nodes. */
 function rich(text) {
-  return text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|\{[a-z]+\})/).filter(Boolean).map((piece) => {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|\{[a-z]+\}|\{\?[a-z]+\|[^}]+\})/).filter(Boolean).map((piece) => {
     if (piece.startsWith("**")) return el("b", {}, piece.slice(2, -2));
     if (piece.startsWith("`")) return el("code", {}, piece.slice(1, -1));
+    if (piece.startsWith("{?")) return tell(piece);
     if (piece.startsWith("{")) {
       const id = piece.slice(1, -1);
       return outside(address(id), nameOf(id));
@@ -219,20 +246,22 @@ function block(item) {
     [line].flat().map((part) => (typeof part === "string" ? el("p", {}, rich(part)) : block(part))))));
 }
 
-function guides() {
+function learn() {
   return [
-    el("h1", {}, "Guides"),
-    el("p", { class: "lead" }, t("Ils marchent même sans Internet. Les liens mènent aux documentations officielles.",
-      "They work even without internet. The links go to the official documentation.")),
+    el("h1", {}, t("Apprendre", "Learn")),
+    el("p", { class: "lead" }, t("Des guides courts, même sans Internet.", "Short guides, even without internet.")),
     el("ol", { class: "index" }, GUIDES.map((guide) => el("li", {},
       el("a", { href: `#${guide.id}` }, guide[lang].title), el("p", {}, guide[lang].lead)))),
+    el("section", { class: "part folds" },
+      fold("words", t("Les mots du métier", "The words of the trade"), el("dl", { class: "glossary" }, Object.values(WORDS).map((one) => [el("dt", {}, one[lang][0]), el("dd", {}, one[lang][1])]))),
+      el("p", { class: "crumb" }, el("a", { href: "#sheet" }, t("Aide-mémoire : adresses, clés et commandes", "Cheat sheet: addresses, keys and commands")))),
   ];
 }
 
 function guide(page) {
   const next = GUIDES[GUIDES.indexOf(page) + 1];
   return [
-    el("p", { class: "crumb" }, el("a", { href: "#guides" }, t("Tous les guides", "All guides"))),
+    el("p", { class: "crumb" }, el("a", { href: "#learn" }, t("Apprendre", "Learn"))),
     el("h1", {}, page[lang].title),
     el("p", { class: "lead" }, page[lang].lead),
     el("div", { class: "guide" }, page[lang].body.map(block)),
@@ -246,40 +275,78 @@ function guide(page) {
 
 const place = () => location.hash.slice(1) || "home";
 
-async function draw(quiet = false) {
-  const at = place();
-  const page = GUIDES.find((item) => item.id === at);
-  const view = page || at === "guides" ? "guides" : at === "sheet" ? "sheet" : "home";
-  if (view === "sheet" && !sheet) {
-    const answer = await ask("/api/sheet").catch(() => ({ code: 0 }));
-    if (answer.code === 200) sheet = answer.data;
-    if (place() !== at) return;
+const DOORS = {
+  sheet: () => [t("Aide-mémoire", "Cheat sheet"), t("Il contient tes clés. Connecte-toi avec l'identifiant choisi à l'installation.", "It holds your keys. Sign in with the username chosen during the installation.")],
+  upkeep: () => [t("Entretien", "Upkeep"), t("Connecte-toi avec l'identifiant choisi à l'installation.", "Sign in with the username chosen during the installation.")],
+  tools: () => [t("Outils", "Tools"), t("Connecte-toi avec l'identifiant choisi à l'installation.", "Sign in with the username chosen during the installation.")],
+};
+
+/* What a page needs before it can be drawn. False when you must sign in. */
+async function ready(view) {
+  if (view === "sheet") {
+    if (!sheet) {
+      const answer = await ask("/api/sheet").catch(() => ({ code: 0 }));
+      if (answer.code === 200) sheet = answer.data;
+    }
+    return Boolean(sheet);
   }
-  const content = page ? guide(page) : view === "guides" ? guides()
-    : view === "sheet" ? (sheet ? cheatSheet() : signIn()) : home();
+  if (view === "upkeep" || view === "tools") {
+    if (!kept) {
+      const answer = await ask("/api/keeper").catch(() => ({ code: 0 }));
+      if (answer.code === 200) kept = answer.data;
+    }
+    return Boolean(kept);
+  }
+  return true;
+}
+
+async function draw(quiet = false) {
+  let at = place();
+  const repair = at === "repair";
+  if (repair) at = "upkeep";
+  const page = GUIDES.find((item) => item.id === at);
+  const view = page ? "learn" : ["upkeep", "tools", "learn", "sheet"].includes(at) ? at : "home";
+  const open = await ready(view);
+  if (place() !== at && !repair) return;
+  // The dashboard is updated too: its work stays visible while it comes back.
+  const running = !open && view !== "sheet" && info.job?.state === "running" && info.job.steps.length > 0;
+  const content = page ? guide(page) : view === "learn" ? learn() : view === "home" ? home()
+    : running ? [el("h1", {}, t("Je m'en occupe", "Working on it")), progress(info.job)]
+      : !open ? signIn(...DOORS[view]()) : view === "sheet" ? cheatSheet() : view === "tools" ? toolbox() : upkeep();
+  const names = { home: t("Accueil", "Home"), upkeep: t("Entretien", "Upkeep"), tools: t("Outils", "Tools"), learn: t("Apprendre", "Learn") };
   document.documentElement.lang = lang;
-  document.title = `${page ? page[lang].title : { home: t("Tableau de bord", "Dashboard"), sheet: t("Aide-mémoire", "Cheat sheet"), guides: "Guides" }[view]} · Media stack`;
+  document.title = `${page ? page[lang].title : names[view] || t("Aide-mémoire", "Cheat sheet")} · Media stack`;
   document.querySelectorAll("[data-lang]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.lang === lang)));
   $("nav").setAttribute("aria-label", t("Pages", "Pages"));
-  $("nav").replaceChildren(...[["home", t("Raccourcis", "Shortcuts")], ["sheet", t("Aide-mémoire", "Cheat sheet")], ["guides", "Guides"]]
-    .map(([id, label]) => el("a", { href: `#${id}`, "aria-current": id === view ? "page" : false }, label)));
-  const closed = view === "sheet" && !sheet;
+  $("nav").replaceChildren(...Object.entries(names)
+    .map(([id, label]) => el("a", { href: `#${id}`, "aria-current": id === view || (id === "learn" && view === "sheet") ? "page" : false }, label)));
+  const closed = !open && !running;
   $("stage").classList.toggle("reading", view !== "home" && !closed);
   $("stage").classList.toggle("door", closed);
   if (view === "home" || closed) drawMap();
   network.lids("open");
+  const typing = quiet && document.activeElement?.id;
   screen.classList.toggle("enter", !quiet);
   screen.replaceChildren(...content.flat(Infinity).filter(Boolean));
+  if (typing) $(typing)?.focus({ preventScroll: true });
   if (!quiet) {
     screen.focus({ preventScroll: true });
     window.scrollTo(0, 0);
+    follow();
+  }
+  if (repair && kept) {
+    history.replaceState(null, "", "#upkeep");
+    request({ what: "job", action: "repair" });
   }
 }
 
 async function look() {
+  const mine = await ask("/api/state").catch(() => null);
+  const changed = mine?.code === 200 && JSON.stringify(mine.data) !== JSON.stringify(info);
+  if (changed) info = mine.data;
   const answer = await ask("/api/status").catch(() => null);
   const fresh = answer?.code === 200 ? answer.data : null;
-  if (JSON.stringify(fresh) === JSON.stringify(status)) return;
+  if (!changed && JSON.stringify(fresh) === JSON.stringify(status)) return;
   status = fresh;
   if (place() === "home") draw(true);
   else if (network.nodes.seerr.offsetParent) drawMap();

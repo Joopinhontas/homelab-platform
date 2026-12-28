@@ -9,6 +9,8 @@ services:
   qbittorrent:
     volumes:
       - ${DOWNLOADS_DIR:?Run ./install.sh first}:/data/torrents
+      # Manga and comics, when you turn that option on.
+      - ${DATA_DIR:?Run ./install.sh first}/media:/data/media
 
   radarr: &everything
     volumes:
@@ -26,3 +28,7 @@ services:
       - ${SHOWS_DIR:?Run ./install.sh first}:/data/media/tv-shows
 
   jellyfin: *library
+
+  lidarr:
+    volumes:
+      - ${DOWNLOADS_DIR:?Run ./install.sh first}:/data/torrents

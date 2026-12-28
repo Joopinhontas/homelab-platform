@@ -61,4 +61,9 @@ const copyButton = (text, name) => el("button", {
   onclick: (event) => copy(text, event.currentTarget),
 }, t("Copier", "Copy"));
 
+const opened = new Set(); // details that stay open when the page is drawn again
+const fold = (id, title, ...content) => el("details", {
+  id, open: opened.has(id), ontoggle: (event) => opened[event.target.open ? "add" : "delete"](id),
+}, el("summary", {}, title), content);
+
 const command = (text) => el("div", { class: "command" }, el("code", {}, text), copyButton(text, text));

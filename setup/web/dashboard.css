@@ -40,6 +40,70 @@ main h2 { margin-top: 2.2rem; font-size: 1.05rem; font-weight: 750; font-stretch
 .first h2 { margin-top: 0; }
 .first .go { margin-top: 1rem; }
 
+.doors { margin-top: 1.6rem; }
+.actions + .doors { margin-top: 0.8rem; }
+.doors + .apps { margin-top: 1.6rem; }
+.news { display: flex; align-items: center; gap: 0.7rem; margin-top: 1.4rem; }
+
+/* Upkeep and tools: a list of tasks, one button each. */
+.tasks { list-style: none; padding: 0; margin-top: 0.8rem; }
+.task { display: grid; grid-template-columns: 1fr auto; gap: 0.6rem 1.4rem; align-items: start; padding: 1rem 0; border-top: 1px solid var(--line); }
+.task b { font-size: 1.12rem; font-weight: 750; font-stretch: 106%; }
+.task p { max-width: 34rem; color: var(--soft); }
+.task .last { display: flex; align-items: start; gap: 0.6rem; margin-top: 0.4rem; color: var(--text); }
+.last .mark { margin-top: 0.2rem; }
+.last small { color: var(--soft); font-size: 0.88rem; }
+.hands { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.6rem; max-width: 22rem; }
+.hands > a { padding: 0.6rem 0.4rem; font-weight: 650; }
+.strong { border: 2px solid var(--text); }
+.task details { margin-top: 0.6rem; border-top: 0; }
+.task summary { padding: 0.4rem 0; }
+
+/* On or off: the place of the knob, a tick and the word say it. */
+.switch { display: inline-flex; align-items: center; gap: 0.6rem; min-height: 2.7rem; padding: 0; border: 0; background: none; font-size: 0.92rem; font-weight: 650; cursor: pointer; }
+.switch i { position: relative; width: 3.1rem; height: 1.7rem; border: 2px solid var(--edge); border-radius: 1rem; transition: background-color var(--fast), border-color var(--fast); }
+.switch i::after { content: ""; position: absolute; top: 0.2rem; left: 0.22rem; width: 1rem; height: 1rem; border: 2px solid var(--edge); border-radius: 50%; transition: translate var(--fast) var(--out); }
+.switch[aria-checked="true"] i { border-color: var(--signal); background: var(--signal); }
+.switch[aria-checked="true"] i::after { translate: 1.35rem; border-color: var(--on-signal); background: var(--on-signal); }
+.switch:hover i { border-color: var(--text); }
+
+.found { list-style: none; padding: 0; }
+.found li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 1rem; padding: 0.6rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.found b { font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
+.found small { grid-column: 1 / -1; color: var(--soft); }
+.found button { grid-column: 2; margin-top: 0.4rem; }
+.notes { max-height: 16rem; margin-top: 0.6rem; padding: 0.9rem 1rem; overflow: auto; border-radius: var(--round); background: var(--panel); font: 0.88rem/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.folds details { margin-top: 0; }
+.folds details > :last-child { margin-bottom: 1.4rem; }
+.folds .crumb { margin-top: 1.4rem; }
+.plans { list-style: none; padding: 0; }
+.plan { padding: 1rem 0; border-top: 1px solid var(--line); }
+.plan b { margin-right: 1rem; }
+.when { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; max-width: 26rem; }
+.limit { display: grid; grid-template-columns: 1fr 7rem; align-items: center; gap: 1rem; max-width: 26rem; }
+input[type="number"] { min-height: 2.9rem; margin-top: 0.4rem; padding: 0.4rem 0.7rem; border: 1.5px solid var(--edge); border-radius: var(--round); background: var(--panel); }
+.glossary dt { margin-top: 0.9rem; font-weight: 750; }
+.glossary dd { max-width: 40rem; margin: 0; color: var(--soft); }
+.outcome { margin-top: 1.4rem; padding: 1.1rem; border: 2px solid var(--signal); border-radius: var(--round); }
+.outcome.problem { border-color: var(--text); }
+.outcome h2 { display: flex; align-items: center; gap: 0.6rem; margin-top: 0; }
+.outcome .mark { color: var(--signal); }
+.outcome.problem .mark { color: var(--text); }
+.outcome .small { margin-top: 0.8rem; }
+.reading .notice { grid-template-columns: 1fr; margin-top: 1.4rem; }
+
+dialog { width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; padding: 1.5rem; overflow: auto; border: 1.5px solid var(--edge); border-radius: 14px; background: var(--panel); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / 0.7); }
+dialog form { margin-top: 0; }
+dialog h2 { font-size: 1.35rem; font-weight: 800; font-stretch: 110%; }
+dialog p { margin-top: 0.7rem; }
+dialog .field { margin-top: 1.2rem; }
+dialog input { background: var(--bg) !important; }
+dialog .notice { grid-template-columns: 1fr; margin: 1.2rem 0 0; }
+.notice .small { margin-top: 0.8rem; }
+.actions button { white-space: nowrap; }
+dialog .actions { flex-direction: row-reverse; justify-content: flex-start; }
+
 /* Pages to read: one column, no map. */
 .stage.reading { display: block; width: min(56rem, 100%); }
 .reading .scene { display: none; }
@@ -91,6 +155,9 @@ main h2 { margin-top: 2.2rem; font-size: 1.05rem; font-weight: 750; font-stretch
   .door .node, .door .links { display: none; }
 }
 @media (max-width: 44rem) {
+  .task { grid-template-columns: 1fr; }
+  .hands { justify-content: flex-start; max-width: none; }
+  .doors > * { flex: 1 1 100%; }
   .places li, .places.two li { grid-template-columns: 1fr; }
   .places div:last-child { grid-column-end: auto; }
 }

@@ -15,6 +15,7 @@ import time
 import clock
 import jobs
 import store
+import tools
 import upkeep
 from engine import Engine, EngineError
 from stack import Api, ApiError, StepError
@@ -35,6 +36,21 @@ class Keeper:
         self.plan = self.read_plan()
         self.looked, self.seen = 0, {}
         self.waiting = store.load("private/waiting.json")
+        self._after = store.load("private/after.json")
+
+    @property
+    def after(self):
+        """What comes right after the current job. Written down, because an
+        update of the project restarts this very service."""
+        return self._after
+
+    @after.setter
+    def after(self, action):
+        self._after = action
+        if action:
+            store.save("private/after.json", action)
+        else:
+            store.drop("private/after.json")
 
     # ---- Schedule ----
 
@@ -123,19 +139,42 @@ class Keeper:
             for name in SAFE:
                 if not self.plan[name]["on"]:
                     self.set_task({"task": name, "on": True})
+        elif what == "linked":
+            # The dashboard says which tools it could connect.
+            done = store.load("shown/linked.json", {})
+            if data.get("tool") in tools.TOOLS:
+                done[data["tool"]] = {"ok": data.get("ok") is True, "why": str(data.get("why", ""))[:300], "when": int(self.now())}
+                store.save("shown/linked.json", done)
         elif what == "cancel":
-            self.waiting = None
-            store.drop("private/waiting.json")
+            self.wait(None)
+        elif what == "job" and data.get("action") == "update":
+            # The project first, then the apps: one button for both.
+            newer = (((store.load("shown/updates.json") or {}).get("project") or {}).get("latest") or {}).get("newer")
+            first = {"action": "project" if newer else "apps", "options": {}, "then": "apps" if newer else None}
+            if data.get("idle"):
+                self.wait(first)
+            else:
+                self.after = first["then"]
+                self.start(first["action"], {})
         elif what == "job":
             action, options = data.get("action"), self.options(data)
             if data.get("idle"):
-                self.waiting = {"action": action, "options": options}
-                store.save("private/waiting.json", self.waiting)
+                self.wait({"action": action, "options": options})
             else:
                 self.start(action, options)
         else:
             raise ValueError("what")
         self.show()
+
+    def wait(self, what):
+        """An update that starts once nobody is watching."""
+        self.waiting = what
+        if what:
+            store.save("private/waiting.json", what)
+            store.save("shown/waiting.json", {"action": what["action"], "when": int(self.now())})
+        else:
+            store.drop("private/waiting.json")
+            store.drop("shown/waiting.json")
 
     def options(self, data):
         """Only known words get through."""
@@ -144,6 +183,10 @@ class Keeper:
             raise ValueError("action")
         if action == "restore":
             return {"backup": str(data.get("backup", ""))[:60]}
+        if action == "options":
+            return {"tools": tools.chosen(data.get("tools"))}
+        if action == "forget":
+            return {"tool": data.get("tool") if data.get("tool") in tools.EXTRAS else ""}
         if action in upkeep.TASKS:
             line = self.plan[action]
             return {"go": data.get("go") is True, "search": data.get("search") is True, "limits": line["limits"]}
@@ -234,10 +277,16 @@ class Keeper:
         seen = self.presence()
         if self.busy():
             return
+        if self.after:
+            after, self.after = self.after, None
+            if (store.load("shown/job.json") or {}).get("state") == "done":
+                self.start(after, {})
+            return
         if self.waiting:
             if not seen.get("watching") and not seen.get("downloading"):
-                waiting, self.waiting = self.waiting, None
-                store.drop("private/waiting.json")
+                waiting = self.waiting
+                self.wait(None)
+                self.after = waiting.get("then")
                 self.start(waiting["action"], waiting["options"])
             return
         for name, line in sorted(self.plan.items(), key=lambda item: item[1]["next"]):
@@ -265,6 +314,7 @@ class Keeper:
 def main():
     for name in store.FOLDERS:
         os.makedirs(store.place(name), mode=0o700, exist_ok=True)
+    store.save("shown/tools.json", tools.chosen(jobs.settings().get("COMPOSE_PROFILES", tools.INCLUDED)))
     keeper = Keeper()
     keeper.show()
     while True:

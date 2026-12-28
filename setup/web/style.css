@@ -379,3 +379,8 @@ details p + p { margin: 0.5rem 0 1rem; }
   .go, .node i { border: 2px solid ButtonText; }
   .choice:has(input:checked) { border-color: Highlight; }
 }
+
+/* A word of the trade: dotted line, a click explains it */
+.word { padding: 0.2rem 0; border: 0; border-bottom: 2px dotted var(--signal); background: none; color: inherit; font-weight: inherit; cursor: help; }
+.word:hover, .word[aria-expanded="true"] { border-bottom-style: solid; }
+.meaning { display: block; max-width: 34rem; margin-top: 0.5rem; padding: 0.7rem 0.9rem; border-left: 3px solid var(--signal); background: var(--panel); color: var(--text); font-size: 0.95rem; font-weight: 400; }

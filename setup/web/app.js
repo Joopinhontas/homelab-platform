@@ -13,7 +13,7 @@ let folders = null; // what the server found in the folders
 const answers = {
   audio: "", folders: "auto", data_dir: "", movies_dir: "", shows_dir: "", downloads_dir: "",
   quality: "", username: "", password: "",
-  vpn: true, vpn_ack: false, vpn_key: "", vpn_country: "",
+  vpn: true, vpn_ack: false, vpn_key: "", vpn_country: "", tools: [],
 };
 let guided = false; // chosen on the last question
 let lesson = 0; // the one on screen in the guided mode
@@ -315,8 +315,8 @@ const screens = [
     const known = info.saved.vpn_key_known;
     const details = el("div", { class: "block", hidden: !answers.vpn },
       el("p", { class: "hint" },
-        t("Sur ton compte Proton VPN, va dans Téléchargements, Configuration WireGuard. Active « NAT-PMP (redirection de port) », crée le fichier, puis colle ici tout son contenu.",
-          "In your Proton VPN account, open Downloads, WireGuard configuration. Turn on \"NAT-PMP (port forwarding)\", create the file, then paste all of its content here.")),
+        t("Dans ton compte Proton VPN : Téléchargements, Configuration WireGuard. Active « NAT-PMP (redirection de port) », crée le fichier et colle-le ici.",
+          "In your Proton VPN account: Downloads, WireGuard configuration. Turn on \"NAT-PMP (port forwarding)\", create the file and paste it here.")),
       field("vpn_key", t("Fichier WireGuard, ou sa ligne PrivateKey", "WireGuard file, or its PrivateKey line"),
         known ? t("Laisse vide pour garder la clé déjà enregistrée.", "Leave empty to keep the key already saved.") : "", key),
       field("vpn_country", t("Pays de sortie", "Exit country"), "", country));
@@ -365,6 +365,7 @@ const screens = [
     const offer = !info.locked;
     const pick = (value) => {
       guided = value === "guide";
+      screen.querySelector("#extras").hidden = guided;
       screen.querySelector("button.go").textContent = goes();
     };
     const goes = () => (offer && guided ? t("Commencer le guide", "Start the guide") : t("Installer", "Install"));
@@ -388,7 +389,8 @@ const screens = [
         choice("mode", "auto", t("Tout installer pour moi (recommandé)", "Install everything for me (recommended)"),
           t("Tu regardes, tout se branche tout seul.", "You watch, everything connects by itself."), guided ? "guide" : "auto", pick),
         choice("mode", "guide", t("Guide-moi, je veux apprendre", "Guide me, I want to learn"),
-          t("Douze étapes à faire toi-même, expliquées et vérifiées.", "Twelve steps to do yourself, explained and checked."), guided ? "guide" : "auto", pick)))],
+          t("Des étapes à faire toi-même, expliquées et vérifiées.", "Steps to do yourself, explained and checked."), guided ? "guide" : "auto", pick))),
+      extraTools()],
       async () => {
         await call(offer && guided ? "/api/guide" : "/api/install", sentAnswers());
         lesson = 0;
@@ -398,6 +400,19 @@ const screens = [
       goes());
   },
 ];
+
+/* Not a question: the usual tools are right for a first installation. */
+function extraTools() {
+  const pick = (one) => el("label", { class: "choice" },
+    el("input", { type: "checkbox", value: one.id, checked: answers.tools.includes(one.id),
+      onchange: (event) => { answers.tools = event.target.checked ? [...answers.tools, one.id] : answers.tools.filter((id) => id !== one.id); } }),
+    el("b", {}, one.name),
+    el("small", {}, one.included ? `${one.what[lang]} ${one.note[lang]}` : `${one.what[lang]} ${t(`${one.memory} Mo de mémoire.`, `${one.memory} MB of memory.`)}`));
+  const list = (included) => el("div", { class: "choices" }, info.tools.filter((one) => one.included === included).map(pick));
+  return fold("tools", t("Ajouter des outils", "Add tools"),
+    el("p", { class: "hint" }, t("Tu pourras aussi le faire plus tard, depuis le tableau de bord.", "You can also do it later, from the dashboard.")),
+    el("div", { id: "extras", hidden: guided }, list(false)), fold("included", t("Retirer un outil inclus", "Remove an included tool"), list(true)));
+}
 
 const countryNames = {
   Switzerland: "Suisse", Netherlands: "Pays-Bas", France: "France", Belgium: "Belgique", Germany: "Allemagne",
@@ -414,7 +429,15 @@ const CONCERNED = {
   vpn: ["gluetun", "qbittorrent"],
 };
 /* Apps without a step of their own. */
-const PART_OF = { flaresolverr: "prowlarr", unpackerr: "up", gluetun: "up" };
+const PART_OF = {
+  flaresolverr: "prowlarr", unpackerr: "up", gluetun: "up",
+  lire: "extras", kavita: "extras", audiobookshelf: "extras", lidarr: "extras", navidrome: "extras", portainer: "extras",
+};
+
+/* The tools that you do not want are not on the map. */
+function leaveOut(states) {
+  for (const one of info.tools) if (!answers.tools.includes(one.id)) for (const id of one.services) delete states[id];
+}
 
 function drawMap() {
   if (info.phase === "guided") return drawLessonMap();
@@ -426,9 +449,10 @@ function drawMap() {
     states[id] = asking ? "waiting"
       : info.phase === "done" || own === "done" ? "on"
       : own === "running" || own === "failed" ? own
-      : (info.pulled || []).includes(id) || status.pull === "done" ? "ready" : "waiting";
+      : PART_OF[id] !== "extras" && ((info.pulled || []).includes(id) || status.pull === "done") ? "ready" : "waiting";
   }
   if (!answers.vpn) delete states.gluetun;
+  leaveOut(states);
   network.set(states, (link) => !asking && (info.phase === "done" || status[link.step] === "done"));
   network.point(asking ? CONCERNED[screens[step].name] : []);
   const busy = Object.keys(NODES).find((id) => states[id] === "running" || states[id] === "failed");
@@ -444,6 +468,7 @@ function drawLessonMap() {
     states[id] = own === "done" || own === "running" ? { done: "on", running: "running" }[own] : status.up === "done" ? "ready" : "waiting";
   }
   if (!info.guide.vpn) delete states.gluetun;
+  leaveOut(states);
   network.set(states, (link) => status[link.step] === "done");
   const id = info.guide.lessons[lesson].id;
   network.point(id === "start" ? Object.keys(states) : id === "folders" ? CONCERNED.folder : NODES[id] ? [id] : []);
@@ -538,7 +563,7 @@ function resuming() {
   step = 0;
   return question(
     t("Reprends où tu en étais", "Pick up where you left off"),
-    t(`Étapes déjà faites : ${done.length} sur 12. Je les vérifie à nouveau.`, `Steps already done: ${done.length} of 12. I will check them again.`),
+    t(`Étapes déjà faites : ${done.length}. Je les vérifie à nouveau.`, `Steps already done: ${done.length}. I will check them again.`),
     [field("password", t("Mot de passe", "Password"), t(`Celui choisi pour ${before.username}. Il n'a pas été enregistré.`, `The one chosen for ${before.username}. It was not saved.`), password),
       key && field("vpn_key", t("Fichier WireGuard, ou sa ligne PrivateKey", "WireGuard file, or its PrivateKey line"), "", key),
       el("p", { class: "block" }, el("button", { class: "link", type: "button", onclick: () => { afresh = true; draw(); } }, t("Recommencer les questions", "Start the questions again")))],
@@ -602,6 +627,7 @@ function finished() {
     el("dl", { class: "summary" },
       el("dt", {}, t("Garde en favori", "Bookmark this")), el("dd", {}, address),
       away && [el("dt", {}, t("Depuis un autre appareil", "From another device")), el("dd", {}, away)]),
+    info.warnings.map((one) => problem(t(one.fr, one.en))),
     el("p", { class: "lead" }, t("Il te reste une chose à faire : ajouter tes sources. Le tableau de bord t'y emmène.",
       "One thing is left to do: add your sources. The dashboard takes you there.")),
     el("p", { class: "lead" }, t("Même identifiant et même mot de passe partout. Cet assistant s'est arrêté.",
@@ -701,6 +727,7 @@ document.querySelectorAll("[data-lang]").forEach((button) => button.addEventList
   answers.audio = saved.audio || (lang === "fr" ? "french" : "original");
   answers.quality = saved.quality || "1080p";
   answers.username = saved.username;
+  answers.tools = [...saved.tools];
   answers.folders = ["manual", "separate"].includes(saved.folders) ? "manual" : "auto";
   answers.data_dir = answers.folders === "auto" ? saved.data_dir : "";
   if (answers.folders === "manual") for (const name of ["movies_dir", "shows_dir", "downloads_dir"]) answers[name] = saved[name];

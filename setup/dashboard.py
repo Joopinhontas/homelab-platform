@@ -3,10 +3,14 @@
 It has no access to Docker nor to your files. Shortcuts and guides are open to
 the people of the house. The keys and folders are sent only after a Jellyfin
 administrator has signed in, and the password goes to Jellyfin, never to a disk.
+
+Updates, tools and upkeep are only asked for here: a request from a fixed list
+is left in ./state/inbox, and the keeper does the work (keeper.py).
 """
 
 import concurrent.futures
 import ipaddress
+import json
 import os
 import re
 import secrets
@@ -17,7 +21,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import links
 import pages
+import store
+import tools
 from stack import Api, ApiError
 
 env = os.environ.get
@@ -34,10 +41,18 @@ APPS = {
     "sonarr": (8989, "/ping"),
     "qbittorrent": (int(env("QBITTORRENT_PORT", "8080")), "/"),
     "bazarr": (6767, "/"),
+    "lire": (8160, "/healthz"),
+    "kavita": (5000, "/api/health"),
+    "audiobookshelf": (8000, "/healthcheck"),
+    "lidarr": (8686, "/ping"),
+    "navidrome": (4533, "/ping"),
+    "portainer": (9000, "/api/system/status"),
 }
 # Without a page of their own.
 HELPERS = {"flaresolverr": 8191, "recyclarr": None, "unpackerr": None}
-KEYS = ("radarr", "sonarr", "prowlarr", "bazarr")
+KEYS = ("radarr", "sonarr", "prowlarr", "bazarr", "lidarr")
+# The password is asked again before these: they change the apps.
+SERIOUS = ("update", "apps", "project", "undo", "restore", "options", "forget")
 VPN = "vpn" in env("COMPOSE_FILES", "")
 
 
@@ -61,6 +76,17 @@ def running(name):
         return False
 
 
+def chosen():
+    """The optional tools that are turned on now."""
+    return store.load("shown/tools.json", list(tools.INCLUDED))
+
+
+def here(name):
+    """Is this app part of the stack, with the choices you made?"""
+    owner = next((key for key, tool in tools.TOOLS.items() if name in tool.services), None)
+    return owner is None or owner in chosen()
+
+
 class Watch:
     """State of the apps, asked again at most every ten seconds."""
 
@@ -76,8 +102,8 @@ class Watch:
     @staticmethod
     def look():
         with concurrent.futures.ThreadPoolExecutor(12) as pool:
-            jobs = {name: pool.submit(answers, name, *where) for name, where in APPS.items()}
-            for name in [*HELPERS, *(["gluetun"] if VPN else [])]:
+            jobs = {name: pool.submit(answers, name, *where) for name, where in APPS.items() if here(name)}
+            for name in [*filter(here, HELPERS), *(["gluetun"] if VPN else [])]:
                 jobs[name] = pool.submit(running, name)
             sources = pool.submit(Watch.sources)
             online = {name: job.result() for name, job in jobs.items()}
@@ -136,17 +162,19 @@ class Door:
             pass
         return "ok" if answer["User"]["Policy"]["IsAdministrator"] else "not_admin"
 
-    def open(self):
+    def open(self, username):
         token = secrets.token_urlsafe(32)
         now = time.monotonic()
         with self.lock:
-            self.sessions = {k: end for k, end in self.sessions.items() if end > now}
-            self.sessions[token] = now + SESSION_SECONDS
+            self.sessions = {k: one for k, one in self.sessions.items() if one[0] > now}
+            self.sessions[token] = (now + SESSION_SECONDS, username)
         return token
 
     def knows(self, token):
+        """The name of who is signed in, or an empty text."""
         with self.lock:
-            return self.sessions.get(token, 0) > time.monotonic()
+            end, username = self.sessions.get(token, (0, ""))
+            return username if end > time.monotonic() else ""
 
     def close(self, token):
         with self.lock:
@@ -154,16 +182,26 @@ class Door:
 
 
 def ports():
-    names = [*APPS, "torrent", "dashboard"]
+    names = [*filter(here, APPS), "torrent", "dashboard"]
     return {name: int(env(f"{name.upper()}_PORT", "0") or 0) for name in names}
 
 
 def public():
+    updates = store.load("shown/updates.json") or {}
+    tasks = store.load("shown/tasks.json", {})
+    job = store.load("shown/job.json")
     return {
         "lang": env("SETUP_LANG", "en"),
         "lan_ip": env("LAN_IP", ""),
         "ports": ports(),
         "vpn": VPN,
+        "tools": chosen(),
+        "catalogue": tools.catalogue(),
+        # Only what helps the house: how many, never which versions.
+        "updates": sum(bool(app["newer"]) for app in updates.get("apps", {}).values())
+        + bool(((updates.get("project") or {}).get("latest") or {}).get("newer")),
+        "alerts": {name: one["message"] for name, one in tasks.items() if one.get("level", "ok") != "ok" or one["state"] == "failed"},
+        "job": {key: job.get(key) for key in ("id", "action", "state", "started", "finished", "message", "steps")} if job else None,
     }
 
 
@@ -177,11 +215,86 @@ def private():
             name: [env(f"{name.upper()}_DIR", ""), env(f"{name.upper()}_PATH", "")]
             for name in ("movies", "shows", "downloads")
         },
-        "inside": {name: f"http://{name}:{port}" for name, (port, _) in APPS.items()}
-        | {"flaresolverr": "http://flaresolverr:8191"},
-        "keys": {name: env(f"{name.upper()}_API_KEY", "") for name in KEYS},
+        "inside": {name: f"http://{name}:{port}" for name, (port, _) in APPS.items() if here(name)}
+        | ({"flaresolverr": "http://flaresolverr:8191"} if here("flaresolverr") else {}),
+        "keys": {name: env(f"{name.upper()}_API_KEY", "") for name in KEYS if here(name)},
     }
 
+
+# ---- Requests to the keeper ----
+
+
+def keeper():
+    """Everything that the upkeep and tools pages show."""
+    alive = (store.load("shown/alive.json") or {}).get("when", 0)
+    shown = {name: store.load(f"shown/{name}.json") for name in
+             ("job", "history", "updates", "undo", "tasks", "plan", "now", "said", "backups", "waiting", "linked", "left")}
+    return {**shown, "on": "keeper" in chosen(), "awake": time.time() - alive < 30, "linking": sorted(LINKER.busy)}
+
+
+def log_lines():
+    try:
+        with open(store.place("shown", "log.txt"), encoding="utf-8") as handle:
+            return handle.read()[-60000:]
+    except FileNotFoundError:
+        return ""
+
+
+def leave(request):
+    """One small file for the keeper, which checks it again on its side."""
+    path = store.place("inbox", f"{time.time_ns()}-{secrets.token_hex(4)}")
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
+        json.dump(request, handle)
+    os.rename(path, path + ".json")
+
+
+WORDS = ("what", "action", "idle", "backup", "tools", "tool", "go", "search", "task", "on", "every", "at", "limits", "confirmed")
+
+
+class Linker:
+    """Creates your account in a tool that was just added, and connects it.
+
+    It needs your password, so it happens here, in memory, right after you
+    typed it. Nothing is written down.
+    """
+
+    def __init__(self):
+        self.busy = set()
+
+    def later(self, names, username, password):
+        if names:
+            self.busy.update(names)
+            threading.Thread(target=self.work, args=(names, username, password), daemon=True).start()
+
+    def work(self, names, username, password):
+        try:
+            asked = time.time()
+            while time.time() - asked < 1800:
+                job = store.load("shown/job.json") or {}
+                mine = job.get("action") == "options" and job.get("started", 0) >= int(asked) - 1
+                if mine and job["state"] != "running":
+                    break
+                if not mine and time.time() - asked > 60 and job.get("state") != "running":
+                    return  # refused, or stopped before the start
+                time.sleep(1)
+            for name in names:
+                if name in chosen():
+                    self.link(name, username, password)
+        finally:
+            self.busy.difference_update(names)
+
+    def link(self, name, username, password):
+        try:
+            links.connect(name, username, password, env)
+            leave({"what": "linked", "tool": name, "ok": True})
+        except Exception as error:  # shown on the page, with a way to retry
+            said = str(getattr(error, "fr", "") or f"{type(error).__name__}: {error}")
+            leave({"what": "linked", "tool": name, "ok": False, "why": said.replace(password, "***")[:300]})
+        finally:
+            self.busy.discard(name)
+
+
+LINKER = Linker()
 
 def host_allowed(host):
     """An address, this computer or a name you chose.
@@ -218,13 +331,17 @@ class Handler(pages.Handler):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/state":
             signed = self.door.knows(self.token())
-            return self.reply(200, public() | {"signed_in": signed})
+            return self.reply(200, public() | {"signed_in": bool(signed)})
         if path == "/api/status":
             return self.reply(200, self.watch.state())
         if path == "/api/sheet":
             if not self.door.knows(self.token()):
                 return self.reply(401, {"error": "login"})
             return self.reply(200, private())
+        if path in ("/api/keeper", "/api/log"):
+            if not self.door.knows(self.token()):
+                return self.reply(401, {"error": "login"})
+            return self.reply(200, keeper() if path == "/api/keeper" else {"text": log_lines()})
         return self.page("dashboard.html" if path == "/" else path[1:])
 
     do_HEAD = do_GET
@@ -241,18 +358,54 @@ class Handler(pages.Handler):
         if self.path == "/api/logout":
             self.door.close(self.token())
             return self.reply(200, {"ok": True}, headers=[self.cookie("", 0)])
+        if self.path == "/api/ask":
+            return self.ask_keeper(data)
         if self.path != "/api/login":
             return self.reply(404, {"error": "not found"})
+        username = str(data.get("username", ""))[:64]
+        if not self.checked(username, data):
+            return None
+        return self.reply(200, {"ok": True}, headers=[self.cookie(self.door.open(username), SESSION_SECONDS)])
+
+    def checked(self, username, data):
+        """Is the password right? Answers the page itself when it is not."""
         address = self.client_address[0]
         wait = self.door.wait(address)
         if wait:
-            return self.reply(429, {"error": "wait", "seconds": wait}, headers=[("Retry-After", str(wait))])
-        result = self.door.check(str(data.get("username", ""))[:64], str(data.get("password", ""))[:256])
+            self.reply(429, {"error": "wait", "seconds": wait}, headers=[("Retry-After", str(wait))])
+            return False
+        result = self.door.check(username, str(data.get("password", ""))[:256])
         if result != "ok":
             status = {"refused": 401, "not_admin": 403, "offline": 503}[result]
-            return self.reply(status, {"error": result})
+            self.reply(status, {"error": result})
+            return False
         self.door.forgive(address)
-        return self.reply(200, {"ok": True}, headers=[self.cookie(self.door.open(), SESSION_SECONDS)])
+        return True
+
+    def ask_keeper(self, data):
+        username = self.door.knows(self.token())
+        if not username:
+            return self.reply(401, {"error": "login"})
+        linking = data.get("what") == "link"
+        try:
+            wanted = tools.chosen(data.get("tools", []))
+        except ValueError:
+            return self.reply(400, {"error": "bad request"})
+        if (linking or data.get("action") in SERIOUS) and not self.checked(username, data):
+            return None
+        password = str(data.get("password", ""))[:256]
+        if linking:
+            if data.get("tool") not in chosen():
+                return self.reply(400, {"error": "bad request"})
+            LINKER.busy.add(data["tool"])
+            threading.Thread(target=LINKER.link, args=(data["tool"], username, password), daemon=True).start()
+            return self.reply(202, {"ok": True})
+        if len(os.listdir(store.place("inbox"))) > 50:
+            return self.reply(503, {"error": "keeper"})
+        leave({key: data[key] for key in WORDS if key in data})
+        if data.get("action") == "options":
+            LINKER.later([name for name in wanted if name not in chosen() and name in links.LINKS], username, password)
+        return self.reply(202, {"ok": True})
 
     @staticmethod
     def cookie(value, seconds):

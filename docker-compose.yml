@@ -218,7 +218,17 @@ services:
       SONARR_API_KEY: ${SONARR_API_KEY}
       PROWLARR_API_KEY: ${PROWLARR_API_KEY}
       BAZARR_API_KEY: ${BAZARR_API_KEY:-}
-      COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
+      SETUP_AUDIO: ${SETUP_AUDIO:-original}
+      SETUP_QUALITY: ${SETUP_QUALITY:-1080p}
+      # Options. The page learns which ones are on from ./state/shown.
+      LIRE_PORT: ${LIRE_PORT:-8160}
+      KAVITA_PORT: ${KAVITA_PORT:-5000}
+      AUDIOBOOKSHELF_PORT: ${AUDIOBOOKSHELF_PORT:-13378}
+      LIDARR_PORT: ${LIDARR_PORT:-8686}
+      NAVIDROME_PORT: ${NAVIDROME_PORT:-4533}
+      PORTAINER_PORT: ${PORTAINER_PORT:-9000}
+      LIDARR_API_KEY: ${LIDARR_API_KEY:-}
+      LIRE_PASSWORD: ${LIRE_PASSWORD:-}
       STATE_DIR: /state
     volumes:
       - ./setup:/app:ro
@@ -258,3 +268,137 @@ services:
       # Same path on both sides, so that Docker finds the files it is told about.
       - ${PROJECT_DIR:-/project}:${PROJECT_DIR:-/project}:ro
       - ${PROJECT_DIR:-/project}/state:${PROJECT_DIR:-/project}/state
+
+  # ---- Options: nothing below starts unless you turn it on ----
+  # Their files go in the "media" folder, next to the movies: manga, comics,
+  # books, audiobooks, podcasts and music.
+
+  # Ask for manga, comics and books. Same idea as Seerr.
+  lire:
+    <<: *common
+    profiles: [reading]
+    image: ghcr.io/joopinhontas/lire:3.3.0
+    container_name: lire
+    user: ${PUID:-1000}:${PGID:-1000}
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      RELEASE_LANG: ${SETUP_LANG:-en}
+      LIRE_ADMIN: setup
+      LIRE_PASSWORD: ${LIRE_PASSWORD:-}
+      SESSION_SECRET: ${LIRE_SECRET:-}
+      PROWLARR_URL: http://prowlarr:9696
+      PROWLARR_API_KEY: ${PROWLARR_API_KEY}
+      KAVITA_URL: http://kavita:5000
+      MANGA_SAVE_ROOT: /data/media/manga
+      COMICS_SAVE_ROOT: /data/media/comics
+      KAVITA_MANGA_ROOT: /library/manga
+      KAVITA_COMICS_ROOT: /library/comics
+    volumes:
+      - ./config/lire:/state
+      - ${DATA_DIR:-./data}/media/manga:/library/manga
+      - ${DATA_DIR:-./data}/media/comics:/library/comics
+      - ${DATA_DIR:-./data}/media/books:/library/books
+    ports:
+      - ${LIRE_PORT:-8160}:8160
+
+  # Reads them.
+  kavita:
+    <<: *common
+    profiles: [reading]
+    image: lscr.io/linuxserver/kavita:latest
+    container_name: kavita
+    environment:
+      <<: *user
+    volumes:
+      - ./config/kavita:/config
+      - ${DATA_DIR:-./data}/media/manga:/library/manga
+      - ${DATA_DIR:-./data}/media/comics:/library/comics
+      - ${DATA_DIR:-./data}/media/books:/library/books
+    ports:
+      - ${KAVITA_PORT:-5000}:5000
+
+  # Audiobooks and podcasts.
+  audiobookshelf:
+    <<: *common
+    profiles: [audiobookshelf]
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    container_name: audiobookshelf
+    user: ${PUID:-1000}:${PGID:-1000}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      PORT: "8000"
+    volumes:
+      - ./config/audiobookshelf/config:/config
+      - ./config/audiobookshelf/metadata:/metadata
+      - ${DATA_DIR:-./data}/media/audiobooks:/audiobooks
+      - ${DATA_DIR:-./data}/media/podcasts:/podcasts
+    ports:
+      - ${AUDIOBOOKSHELF_PORT:-13378}:8000
+
+  # Finds and sorts music, like Radarr does with movies.
+  lidarr:
+    <<: *common
+    profiles: [music]
+    image: lscr.io/linuxserver/lidarr:latest
+    container_name: lidarr
+    environment:
+      <<: *user
+      LIDARR__AUTH__APIKEY: ${LIDARR_API_KEY:-}
+    volumes:
+      - ./config/lidarr:/config
+      - ${DATA_DIR:-./data}:/data
+    ports:
+      - ${LIDARR_PORT:-8686}:8686
+
+  # Plays it.
+  navidrome:
+    <<: *common
+    profiles: [music]
+    image: deluan/navidrome:latest
+    container_name: navidrome
+    user: ${PUID:-1000}:${PGID:-1000}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      ND_DEFAULTLANGUAGE: ${SETUP_LANG:-en}
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"
+    volumes:
+      - ./config/navidrome:/data
+      - ${DATA_DIR:-./data}/media/music:/music:ro
+    ports:
+      - ${NAVIDROME_PORT:-4533}:4533
+
+  # A page to look at the containers. It holds the Docker socket too: whoever
+  # signs in there controls this computer (see SECURITY.md).
+  portainer:
+    <<: *common
+    profiles: [portainer]
+    image: portainer/portainer-ce:lts
+    container_name: portainer
+    user: ${PUID:-1000}:${PGID:-1000}
+    group_add:
+      - ${DOCKER_GID:-0}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./config/portainer:/data
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+    ports:
+      - ${PORTAINER_PORT:-9000}:9000

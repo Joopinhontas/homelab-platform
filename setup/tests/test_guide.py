@@ -39,8 +39,8 @@ class Lessons(unittest.TestCase):
                 if name != "check":
                     self.assertTrue(callable(getattr(guide.Checks, f"verify_{name}", None))
                                     or name in ("folders", "env", "start"), name)
-        # Nothing of the automatic mode is forgotten.
-        self.assertEqual(sorted(steps), sorted(step[0] for step in server.STEPS))
+        # Nothing of the automatic mode is forgotten. Extra tools are added from the dashboard.
+        self.assertEqual(sorted(steps + ["extras"]), sorted(step[0] for step in server.STEPS))
 
     def test_the_password_is_never_shown(self):
         text = json.dumps(lessons())

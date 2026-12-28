@@ -18,6 +18,7 @@ import urllib.parse
 
 import folders
 import guide
+import links
 import pages
 import tools
 from folders import Invalid
@@ -34,6 +35,13 @@ PORTS = {
     "qbittorrent": 8080,
     "torrent": 6881,
     "dashboard": 8090,
+    # Options. Their ports are chosen now, so that adding one later is simple.
+    "lire": 8160,
+    "kavita": 5000,
+    "audiobookshelf": 13378,
+    "lidarr": 8686,
+    "navidrome": 4533,
+    "portainer": 9000,
 }
 KEYS = ("radarr", "sonarr", "prowlarr", "recyclarr")
 COUNTRIES = (
@@ -53,6 +61,7 @@ STEPS = (
     ("jellyfin", "Jellyfin : lecteur", "Jellyfin: player"),
     ("seerr", "Seerr : demandes", "Seerr: requests"),
     ("check", "Vérifier toutes les liaisons", "Check every connection"),
+    ("extras", "Outils en plus", "Extra tools"),
 )
 
 
@@ -151,7 +160,12 @@ def render_env(answers, host, keys, current):
         files.append("docker-compose.folders.yml")
     values = {
         "COMPOSE_FILE": ":".join(files),
-        "COMPOSE_PROFILES": ",".join(answers["tools"]),
+        # Extra tools come last, in their own step: a problem with one of them
+        # must not stop the installation.
+        "COMPOSE_PROFILES": ",".join(
+            name for name in tools.TOOLS
+            if name in tools.chosen(current.get("COMPOSE_PROFILES", ())) or (name in answers["tools"] and name in tools.INCLUDED)
+        ),
         "PUID": host["PUID"],
         "PGID": host["PGID"],
         "TZ": host["TZ"],
@@ -163,6 +177,9 @@ def render_env(answers, host, keys, current):
         values[f"{name.upper()}_API_KEY"] = keys[name]
     # For the dashboard only.
     values["BAZARR_API_KEY"] = keys.get("bazarr", "")
+    # Options: made once, kept for ever, used only when they are turned on.
+    for name in ("LIDARR_API_KEY", "LIRE_PASSWORD", "LIRE_SECRET"):
+        values[name] = current.get(name) or secrets.token_hex(16)
     values["LAN_IP"] = host.get("LAN_IP", "")
     values["PROJECT_DIR"] = host.get("ROOT", "")
     values["DOCKER_SOCK"] = host.get("DOCKER_SOCK", "")
@@ -199,6 +216,7 @@ class Assistant:
         self.current = parse_env(read("current.env"))
         self.phase, self.error, self.warnings = "questions", None, []
         self.steps = self.plan(tools.INCLUDED)
+        self.before = self.current.get("COMPOSE_PROFILES")
         # Bazarr has no variable for its key: it is read from its settings, or
         # written there before the first start.
         self.bazarr_key = self.host.get("BAZARR_KEY") or secrets.token_hex(16)
@@ -219,7 +237,7 @@ class Assistant:
         return [
             {"id": key, "fr": fr, "en": en, "status": "waiting", "note": ""}
             for key, fr, en in STEPS
-            if key not in tools.TOOLS or key in chosen
+            if (key not in tools.TOOLS or key in chosen) and (key != "extras" or set(chosen) - set(tools.INCLUDED))
         ]
 
     # ---- Requests to install.sh ----
@@ -355,7 +373,7 @@ class Assistant:
             "gpu": self.host.get("GPU") == "1",
             "root": self.host.get("ROOT", ""),
             "locked": self.locked,
-            "tools": {"included": tools.INCLUDED},
+            "tools": tools.catalogue(),
             "resume": self.saved_guide,
             "guide": self.phase == "guided" and {
                 "lessons": self.lessons,
@@ -377,7 +395,7 @@ class Assistant:
                 "downloads_dir": saved.get("DOWNLOADS_DIR", ""),
                 "vpn": "vpn" in saved.get("COMPOSE_FILE", ""),
                 # An installation from before this setting had all of them.
-                "tools": saved.get("COMPOSE_PROFILES", ",".join(tools.INCLUDED)).split(","),
+                "tools": tools.chosen(saved.get("COMPOSE_PROFILES", tools.INCLUDED)),
                 "vpn_country": saved.get("VPN_COUNTRY", ""),
                 "vpn_key_known": bool(saved.get("WIREGUARD_PRIVATE_KEY")),
             },
@@ -437,6 +455,7 @@ class Assistant:
                 self.run_step(step, job["stack"], answers, job["env"])
                 step["status"] = "done"
                 self.tell_terminal(answers, step, "[ok]")
+            self.tidy_tools(answers)
             self.phase = "done"
             write("result", "done")
         except (StepError, Invalid) as error:
@@ -451,6 +470,35 @@ class Assistant:
                 "This step failed. You can safely try again.",
                 f"{type(error).__name__}: {error}",
             )
+
+    # ---- Tools in addition to the usual ones ----
+
+    def tidy_tools(self, answers):
+        """Second run: removes the tools that you unticked."""
+        if set(tools.chosen(self.before or ())) - set(answers["tools"]):
+            self.ask_host("options", " ".join(answers["tools"]), timeout=1800)
+
+    def extras(self, step, answers):
+        """Never fails the installation: what is missing can be added later."""
+        code, log = self.ask_host("options", " ".join(answers["tools"]), timeout=1800)
+        wrong = [] if not code else ["installation"]
+        added = [name for name in answers["tools"] if name in tools.EXTRAS] if not code else []
+        for name in added:
+            self.note(step, tools.TOOLS[name].name, tools.TOOLS[name].name)
+            try:
+                links.connect(name, answers["username"], answers["password"], self.setting)
+            except Exception:  # any app, any reason: the rest works
+                traceback.print_exc()
+                wrong.append(tools.TOOLS[name].name)
+        if wrong:
+            self.warnings = [{
+                "fr": f"Tout marche, sauf les outils en plus ({', '.join(wrong)}). Termine dans l'onglet Outils du tableau de bord.",
+                "en": f"Everything works, except the extra tools ({', '.join(wrong)}). Finish in the Tools tab of the dashboard.",
+            }]
+            self.note(step, "à finir dans Outils", "to finish in Tools")
+
+    def setting(self, name, default=""):
+        return self.current.get(name, default)
 
     def fail(self, step, answers, fr, en, detail):
         secret = answers["password"]
@@ -476,6 +524,8 @@ class Assistant:
             raw = {**resumed["answers"], "password": raw.get("password", ""),
                    "vpn_key": raw.get("vpn_key", ""), "vpn_ack": True}
         job = self.prepare(raw)
+        # The guide teaches the usual tools. The others are added from the dashboard.
+        job["answers"]["tools"] = [name for name in job["answers"]["tools"] if name in tools.INCLUDED]
         layout = job["answers"]["layout"]
         with self.lock:
             if self.phase in ("guided", "installing", "done"):
@@ -565,6 +615,10 @@ class Assistant:
                 return
             self.passed(name)
             if name == "check":
+                for step in self.steps:
+                    if step["id"] == "extras":
+                        self.extras(step, job["answers"])
+                        step["status"] = "done"
                 self.phase = "done"
                 write("guide", "")
                 write("result", "done")
@@ -690,13 +744,15 @@ class Assistant:
                         "video conversion on the graphics chip",
                     )
         elif name == "check":
-            self.warnings = stack.check()
-            if self.warnings:
+            missing = stack.check()
+            if missing:
                 raise StepError(
                     "Une liaison ne répond pas encore. Attends une minute et réessaie.",
                     "A connection does not answer yet. Wait a minute and try again.",
-                    ", ".join(self.warnings),
+                    ", ".join(missing),
                 )
+        elif name == "extras":
+            self.extras(step, answers)
         else:
             getattr(stack, f"setup_{name}")()
 

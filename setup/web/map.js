@@ -13,6 +13,9 @@ const NODES = {
   prowlarr: ["Prowlarr", 158, 462], bazarr: ["Bazarr", 442, 462],
   qbittorrent: ["qBittorrent", 300, 500],
   flaresolverr: ["FlareSolverr", 52, 556, "start"], gluetun: ["VPN", 548, 556, "end"],
+  // Extra tools, on the outside. They appear when you add them.
+  lire: ["Lire", 62, 44, "start"], kavita: ["Kavita", 300, 26], audiobookshelf: ["Audiobookshelf", 538, 44, "end"],
+  portainer: ["Portainer", 30, 392, "start"], lidarr: ["Lidarr", 570, 392, "end"], navidrome: ["Navidrome", 562, 252, "end"],
 };
 /* Real connections, and the step of the installation that makes each of them. */
 const LINKS = [
@@ -24,6 +27,7 @@ const LINKS = [
   ["seerr", "jellyfin", "seerr"], ["seerr", "radarr", "seerr"], ["seerr", "sonarr", "seerr"],
   ["unpackerr", "radarr", "up"], ["unpackerr", "sonarr", "up"],
   ["gluetun", "qbittorrent", "up"],
+  ["lire", "kavita", "extras"], ["lidarr", "navidrome", "extras"],
 ];
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 

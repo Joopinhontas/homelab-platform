@@ -33,7 +33,7 @@ PREVIOUS = "arr-previous"  # images kept for a way back
 SPARE = 2_000_000_000  # bytes that an update must leave free
 MAX_SECONDS = 2 * 3600
 # Everything that can be asked for. Nothing else is ever run.
-ACTIONS = ("check", "apps", "project", "undo", "restore", *upkeep.TASKS)
+ACTIONS = ("check", "apps", "project", "undo", "restore", "repair", "options", "forget", *upkeep.TASKS)
 
 STEPS = {
     "space": ("Vérifier la place libre", "Check the free space"),
@@ -46,12 +46,18 @@ STEPS = {
     "check": ("Vérifier chaque application", "Check every app"),
     "restore": ("Remettre les réglages", "Put the settings back"),
     "back": ("Revenir en arrière", "Go back"),
+    "folders": ("Préparer les dossiers", "Prepare the folders"),
+    "options": ("Ajouter ou retirer les outils", "Add or remove the tools"),
+    "forget": ("Supprimer ses réglages", "Delete its settings"),
 }
 PLANS = {
     "apps": ("space", "before", "pull", "backup", "restart", "check"),
     "project": ("release", "space", "before", "backup", "files", "restart", "check"),
     "undo": ("restart", "check"),
     "restore": ("backup", "restore", "restart", "check"),
+    "repair": ("restart", "check"),
+    "options": ("space", "folders", "pull", "options", "check"),
+    "forget": ("backup", "forget"),
 }
 
 
@@ -369,7 +375,7 @@ class Job:
             return self.go_back(problems)
         self.keep_previous(changed)
         self.refresh()
-        names = ", ".join(changed)
+        names = ", ".join(tools.spelled(name) for name in changed)
         return self.close("done", both(f"À jour : {names}.", f"Updated: {names}."),
                           seconds=int(time.monotonic() - began), backup=self.memo["backup"], changed=changed)
 
@@ -586,6 +592,136 @@ class Job:
                 f"Backup restored, but a connection does not answer. The settings from before are in {before}."), problems)
         return self.close("done", both("Sauvegarde remise en place.", "Backup restored."))
 
+    def do_repair(self):
+        """Starts what is stopped, and restarts what no longer answers."""
+        services = self.services()
+        self.step("restart")
+        self.compose("up", "-d")
+        stuck = {name.split()[0].lower() for name in self.broken(services, 45)} & set(services)
+        if stuck:
+            self.compose("restart", *sorted(stuck))
+        self.step("restart", "done")
+        problems = self.all_good(services, [])
+        if problems:
+            return self.close("failed", both(f"Ne répond toujours pas : {problems}. Suis le guide « Dépannage ».",
+                                             f"Still not answering: {problems}. Follow the \"Something is wrong\" guide."))
+        return self.close("done", both("Tout répond à nouveau.", "Everything answers again."))
+
+    # ---- Optional tools ----
+
+    def do_options(self):
+        """Adds or removes optional tools. Your files and settings stay."""
+        before = tools.chosen(self.env.get("COMPOSE_PROFILES", tools.INCLUDED))
+        wanted = tools.chosen(self.options.get("tools", []))
+        added = [name for name in wanted if name not in before]
+        removed = [name for name in before if name not in wanted]
+        self.enough_space(1_000_000 * sum(tools.TOOLS[name].space for name in added))
+        self.note("options", before=before)
+        self.step("folders")
+        self.make_folders(added)
+        self.step("folders", "done")
+        try:
+            self.write_env(COMPOSE_PROFILES=",".join(wanted))
+            services = self.services()
+            new = {name: services[name] for tool in added for name in tools.TOOLS[tool].services}
+            if new:
+                self.pull(new)
+            else:
+                self.step("pull", "skipped")
+            self.step("options")
+            store.save("shown/tools.json", wanted)
+            self.compose("up", "-d")
+            for tool in removed:
+                self.remove_tool(tool)
+            if "recyclarr" in added:
+                self.engine.execute("recyclarr", ["recyclarr", "sync"], timeout=300)
+            self.step("options", "done")
+            problems = self.all_good(services, [])
+        except (StepError, EngineError, ApiError, OSError) as error:
+            # An optional tool never takes the rest down with it.
+            for tool in added:
+                self.remove_tool(tool)
+            self.write_env(COMPOSE_PROFILES=",".join(before))
+            store.save("shown/tools.json", before)
+            self.compose("up", "-d")
+            raise StepError("Impossible d'ajouter cet outil. Rien d'autre n'a changé.", "This tool could not be added. Nothing else has changed.",
+                            getattr(error, "detail", "") or str(error)) from None
+        left = [name for name in {*store.load("shown/left.json", []), *removed} if name in tools.EXTRAS and name not in wanted]
+        store.save("shown/left.json", sorted(left))
+        names = lambda list_: ", ".join(tools.TOOLS[name].name for name in list_)
+        fr = [f"Ajouté : {names(added)}."] if added else []
+        en = [f"Added: {names(added)}."] if added else []
+        if removed:
+            fr.append(f"Retiré : {names(removed)}. Ses réglages et tes fichiers sont gardés.")
+            en.append(f"Removed: {names(removed)}. Its settings and your files are kept.")
+        if problems:
+            fr.append(f"Ne répond pas encore : {problems}.")
+            en.append(f"Not answering yet: {problems}.")
+        return self.close("done", both(" ".join(fr) or "Rien à changer.", " ".join(en) or "Nothing to change."), added=added, removed=removed)
+
+    def make_folders(self, names):
+        """Folders of the new tools, created with your account."""
+        for tool in names:
+            for service in tools.TOOLS[tool].services:
+                for inside in {"audiobookshelf": ("config", "metadata")}.get(service, ("",)):
+                    os.makedirs(os.path.join(ROOT, "config", service, inside), exist_ok=True)
+        wanted = [f"media/{one}" for tool in names for one in tools.TOOLS[tool].folders]
+        if not wanted:
+            return
+        base = self.env["DATA_DIR"]
+        if self.env.get("SETUP_FOLDERS") == "separate":
+            os.makedirs(base, exist_ok=True)
+        me = identity(self.env)
+        code, said = self.engine.run(
+            IMAGE, ["mkdir", "-p", *(f"/there/{one}" for one in wanted)],
+            {"Mounts": [{"Type": "bind", "Source": base, "Target": "/there"}], "CapDrop": ["ALL"], "NetworkMode": "none"}, user=me["user"],
+        )
+        if code:
+            raise StepError(f"Ton compte ne peut pas créer de dossier dans {base}.", f"Your account cannot create a folder in {base}.", said)
+
+    def remove_tool(self, tool):
+        """Its containers and images only. Settings and files stay."""
+        for service in tools.TOOLS[tool].services:
+            found = self.engine.container(service)
+            if found and (found["Config"].get("Labels") or {}).get("com.docker.compose.project") == "arr-stack":
+                self.engine.remove(service)
+                if found["Config"]["Image"] != IMAGE:
+                    self.engine.forget(found["Config"]["Image"])
+
+    def write_env(self, **changes):
+        """Changes a few lines of .env and leaves every other one as it is."""
+        path = os.path.join(ROOT, ".env")
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        for name, value in changes.items():
+            line = f"{name}='{value}'"
+            at = [index for index, text in enumerate(lines) if text.startswith(f"{name}=")]
+            if at:
+                lines[at[-1]] = line
+            else:
+                lines.append(line)
+            self.env[name] = value
+        with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        os.replace(path + ".new", path)
+
+    def do_forget(self):
+        """Deletes the settings of a tool that was removed. Never your files."""
+        tool = self.options.get("tool")
+        if tool not in tools.EXTRAS or tool in tools.chosen(self.env.get("COMPOSE_PROFILES", tools.INCLUDED)):
+            raise StepError("Retire d'abord cet outil.", "Remove this tool first.")
+        kept = self.save_settings()
+        self.step("forget")
+        for service in tools.EXTRAS[tool].services:
+            path = os.path.join(ROOT, "config", service)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+        store.save("shown/left.json", [one for one in store.load("shown/left.json", []) if one != tool])
+        self.step("forget", "done")
+        name = tools.EXTRAS[tool].name
+        return self.close("done", both(f"Réglages de {name} supprimés. Une copie reste dans {kept}. Tes fichiers sont intacts.",
+                                       f"Settings of {name} deleted. A copy stays in {kept}. Your files are untouched."))
+
     # ---- After a power cut ----
 
     def go_on(self):
@@ -603,7 +739,10 @@ class Job:
             # Half of the files, or half of a way back: the older version is
             # the one that is complete.
             return self.go_back(self.memo.get("why") or "interrupted")
-        if stage in ("undo", "restore"):
+        if stage == "options":
+            # Start again from what .env said before.
+            self.write_env(COMPOSE_PROFILES=",".join(self.memo["before"]))
+        if stage in ("undo", "restore", "options"):
             self.journal = store.Journal(self.action, [(name, *STEPS[name]) for name in PLANS[self.action]])
             return getattr(self, f"do_{self.action}")()
         return self.close("failed", both("Le travail a été interrompu. Rien n'a été changé.",
