@@ -189,7 +189,7 @@ To add the VPN later, run `./install.sh` again.
 
 ## Update and go back
 
-<!-- A CONFIRMER: real update, automatic way back and manual undo, tests in progress. Applies to this whole section and to the screenshot of the Upkeep page. -->
+<!-- A CONFIRMER: --undo and --restore with the final code, tests in progress. The automatic way back is proven. -->
 
 In **Upkeep**, press **Update everything**. The update can also wait until nobody is watching or downloading.
 

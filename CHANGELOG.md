@@ -2,8 +2,6 @@
 
 What each version changes for you. Ce que chaque version change pour toi.
 
-<!-- A CONFIRMER before the release: updates from the dashboard and the automatic way back (tests in progress). -->
-
 ## 1.0.0
 
 The first release: a media library that a beginner can install with one command.
