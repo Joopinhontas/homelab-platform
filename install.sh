@@ -319,55 +319,85 @@ make_folder() { # creates what is missing. A folder that exists is left as it is
   if [ "$(id -u)" = 0 ]; then chown "$OWNER" "$1"; fi
 }
 
-do_files() {
-  local data movies shows downloads kind app folder
-  if [ -f "$ROOT/.env" ]; then cp -p "$ROOT/.env" "$ROOT/.env.previous"; fi
-  install -m 600 "$RUN/env.new" "$ROOT/.env"
-  rm -f "$RUN/env.new"
-  kind="$(saved SETUP_FOLDERS)"
-  data="$(saved DATA_DIR)"
-  movies="$(saved MOVIES_DIR)"
-  shows="$(saved SHOWS_DIR)"
-  downloads="$(saved DOWNLOADS_DIR)"
-  make_folder "$movies"
-  make_folder "$shows"
-  if [ "$kind" = legacy ]; then
-    make_folder "$downloads/radarr"
-    make_folder "$downloads/sonarr"
-  else
-    make_folder "$downloads/movies"
-    make_folder "$downloads/tv-shows"
-    make_folder "$downloads/incomplete"
-  fi
-  if [ "$kind" = separate ]; then
-    # Where the three folders appear for the apps. Always empty here.
-    make_folder "$data/media/movies"
-    make_folder "$data/media/tv-shows"
-    make_folder "$data/torrents"
-  fi
-  # Jellyfin ignores a library whose folder is empty: without this file, the
-  # very first movie would show up hours later.
-  for folder in "$movies" "$shows"; do
-    if [ -z "$(ls -A "$folder")" ]; then
+# One path per line, the movies and shows first. Existing folders stay as they are.
+do_folders_make() {
+  local folder app count=0
+  while IFS= read -r folder; do
+    [ -n "$folder" ] || continue
+    make_folder "$folder"
+    count=$((count + 1))
+    # Jellyfin ignores a library whose folder is empty: without this file, the
+    # very first movie would show up hours later.
+    if [ "$count" -le 2 ] && [ -z "$(ls -A "$folder")" ]; then
       touch "$folder/.keep"
       if [ "$(id -u)" = 0 ]; then chown "$OWNER" "$folder/.keep"; fi
     fi
-  done
+  done <<<"$1"
   for app in qbittorrent/qBittorrent prowlarr radarr sonarr bazarr/config jellyfin seerr recyclarr; do
     mkdir -p "$ROOT/config/$app"
   done
+  if [ "$(id -u)" = 0 ]; then chown -R "$OWNER" "$ROOT/config"; fi
+}
+
+do_files() {
+  if [ -f "$ROOT/.env" ]; then cp -p "$ROOT/.env" "$ROOT/.env.previous"; fi
+  install -m 600 "$RUN/env.new" "$ROOT/.env"
+  do_folders_make "$(cat "$RUN/folders.new")"
   if [ ! -f "$ROOT/config/qbittorrent/qBittorrent/qBittorrent.conf" ]; then
     install -m 600 "$RUN/qBittorrent.conf" "$ROOT/config/qbittorrent/qBittorrent/qBittorrent.conf"
   fi
   if [ ! -f "$ROOT/config/bazarr/config/config.yaml" ]; then
     install -m 600 "$RUN/bazarr.yaml" "$ROOT/config/bazarr/config/config.yaml"
   fi
-  rm -f "$RUN/qBittorrent.conf" "$RUN/bazarr.yaml"
+  rm -f "$RUN/env.new" "$RUN/folders.new" "$RUN/qBittorrent.conf" "$RUN/bazarr.yaml"
   if [ "$(id -u)" = 0 ]; then
     # Started with sudo: give our own files back to the right account.
     chown "$OWNER" "$ROOT/.env"
     chown -R "$OWNER" "$ROOT/config"
   fi
+}
+
+# For the guided mode: says what is missing, never what a setting holds.
+do_inspect() {
+  local folder index=0 file
+  local -a mounts=() there=()
+  while IFS= read -r folder; do
+    [ -n "$folder" ] || continue
+    if [ -d "$folder" ]; then
+      there+=("$folder")
+      mounts+=(-v "$folder:/look/${#there[@]}")
+    else
+      printf 'nofolder\t%s\n' "$folder"
+    fi
+  done <<<"$1"
+  if [ "${#there[@]}" -gt 0 ]; then
+    # shellcheck disable=SC2016 # read by the shell of the container
+    for index in $($DOCKER run --rm --network none --user "$OWNER" "${mounts[@]}" "$IMAGE" \
+      sh -c 'for d in /look/*; do [ -w "$d" ] || echo "${d##*/}"; done'); do
+      printf 'closed\t%s\n' "${there[$((index - 1))]}"
+    done
+  fi
+  if [ ! -f "$ROOT/.env" ]; then
+    echo noenv
+  else
+    cp "$ROOT/.env" "$RUN/current.env"
+    [ -z "$(find "$ROOT/.env" -perm -004 -o -perm -040)" ] || echo openenv
+    if [ -f "$RUN/env.new" ]; then
+      { grep -vxF -f "$ROOT/.env" "$RUN/env.new" || true; } | sed -n 's/^\([A-Z_]*\)=.*/line\t\1/p'
+    fi
+  fi
+  for file in config/qbittorrent/qBittorrent/qBittorrent.conf config/bazarr/config/config.yaml; do
+    [ -f "$ROOT/$file" ] || printf 'noconf\t%s\n' "$file"
+  done
+}
+
+do_state() { # every app of the stack, and whether it runs
+  local service now
+  now="$(compose ps -a --format '{{.Service}} {{.State}}')"
+  for service in $(compose config --services); do
+    printf '%s\t%s\n' "$service" "$(printf '%s\n' "$now" | sed -n "s/^$service //p" | head -n 1)"
+  done
+  $DOCKER network connect "$NETWORK" "$ASSISTANT" 2>/dev/null || true
 }
 
 # Registries sometimes refuse a download for a few seconds: try again, slower and
@@ -418,7 +448,7 @@ serve_request() {
   argument="$(cat "$RUN/argument" 2>/dev/null || true)"
   rm -f "$RUN/request" "$RUN/argument"
   case "$word" in
-    folders | files | pull | up | recyclarr | vainfo) ;;
+    folders | folders_make | files | inspect | state | pull | up | recyclarr | vainfo) ;;
     *) return 0 ;;
   esac
   # In a subshell of its own, so that the first command that fails stops it.
@@ -440,8 +470,21 @@ hand_over() { # files written by root must stay readable by the assistant
 
 # ---- The assistant ----
 
+# Where you are in the guided mode, to go on later. Lesson names and answers
+# only: no password, no key.
+keep_guide() {
+  [ -f "$RUN/guide" ] && [ "$RUN/guide" -nt "$ROOT/.guide" ] || return 0
+  if [ -s "$RUN/guide" ]; then
+    install -m 600 "$RUN/guide" "$ROOT/.guide"
+    if [ "$(id -u)" = 0 ]; then chown "$OWNER" "$ROOT/.guide"; fi
+  else
+    rm -f "$ROOT/.guide" "$RUN/guide"
+  fi
+}
+
 cleanup() {
   trap '' INT TERM HUP # a second Ctrl+C must not leave files behind
+  keep_guide || true
   if [ -n "$BEAT_PID" ]; then
     kill "$BEAT_PID" 2>/dev/null || true
     wait "$BEAT_PID" 2>/dev/null || true
@@ -475,9 +518,11 @@ prepare_run() {
     printf '%s' "$LINK_TOKEN" >"$RUN/link_token"
     random_token >"$RUN/cli_token"
     if [ -f "$ROOT/.env" ]; then cp "$ROOT/.env" "$RUN/current.env"; fi
+    if [ -f "$ROOT/.guide" ]; then cp "$ROOT/.guide" "$RUN/guide.saved"; fi
     {
       printf "PUID='%s'\nPGID='%s'\n" "${OWNER%%:*}" "${OWNER##*:}"
       printf "TZ='%s'\nLAN_IP='%s'\nGPU='%s'\n" "$(time_zone)" "$LAN_IP" "$gpu"
+      printf "DOCKER='%s'\n" "$DOCKER"
       printf "WEB_HOSTS='%s'\nHOME='%s'\nROOT='%s'\n" "$hosts" "${HOME:-}" "$ROOT"
       if [ -n "$locked" ]; then printf "FOLDERS_LOCKED='1'\nLOCKED_DIR='%s'\n" "$locked"; fi
       if [ -f "$ROOT/config/bazarr/config/config.yaml" ]; then
@@ -714,6 +759,7 @@ main_loop() {
   local shown=0 total result waited=0
   while :; do
     serve_request
+    keep_guide
     total="$(wc -l <"$RUN/progress" | tr -d ' ')"
     if [ "$total" -gt "$shown" ]; then
       sed -n "$((shown + 1)),${total}p" "$RUN/progress"

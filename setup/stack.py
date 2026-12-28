@@ -211,10 +211,11 @@ class Stack:
 
     # ---- qBittorrent ----
 
-    def setup_qbittorrent(self):
+    def qbittorrent(self, seconds=240):
+        """A client that is signed in."""
         port = self.ports["qbittorrent"]
         api = Api(self.host(f"http://qbittorrent:{port}"))
-        api.wait("/", "qBittorrent")
+        api.wait("/", "qBittorrent", seconds)
         try:
             answer = api(
                 "POST",
@@ -233,6 +234,11 @@ class Stack:
                 "qBittorrent already existed with another password. Go back and enter the"
                 " username and password of the first installation.",
             )
+        return api
+
+    def setup_qbittorrent(self):
+        self.speak()
+        api = self.qbittorrent()
         existing = api("GET", "/api/v2/torrents/categories") or {}
         for category in ("radarr", "sonarr"):
             path = self.torrents[category]
@@ -255,6 +261,21 @@ class Stack:
             }
             api("POST", "/api/v2/app/setPreferences", form={"json": json.dumps(wanted)})
 
+    # ---- Language of the pages ----
+
+    def speak(self):
+        """The apps start in English. Bazarr, Jellyfin and Seerr do not need it:
+        the first has only English, the others follow your browser."""
+        if self.lang != "fr" or not self.movable:
+            return
+        self.qbittorrent()("POST", "/api/v2/app/setPreferences", form={"json": '{"locale": "fr"}'})
+        for api, name in ((self.radarr, "Radarr"), (self.sonarr, "Sonarr"), (self.prowlarr, "Prowlarr")):
+            api.wait("/system/status", name)
+            page = api("GET", "/config/ui")
+            # 2 is French for Radarr and Sonarr.
+            page["uiLanguage"] = "fr" if api is self.prowlarr else 2
+            api("PUT", f"/config/ui/{page['id']}", page)
+
     # ---- Radarr and Sonarr ----
 
     def _login(self, api, name):
@@ -273,11 +294,20 @@ class Stack:
 
     @staticmethod
     def _save(api, path, resource, name):
-        """Creates the resource, or updates the one with the same name."""
-        for existing in api("GET", path):
-            if existing["name"] == name:
-                resource["id"] = existing["id"]
-                return api("PUT", f"{path}/{existing['id']}", resource)
+        """Creates the resource, or updates the one that is already there.
+
+        One added by hand may have another name: the same kind of app at the
+        same address is the same connection.
+        """
+        def place(item):
+            fields = {field["name"]: field.get("value") for field in item["fields"]}
+            return item["implementation"], str(fields.get("host") or fields.get("baseUrl")).rstrip("/")
+
+        there = api("GET", path)
+        same = [item for item in there if item["name"] == name]
+        for existing in same or [item for item in there if place(item) == place(resource)]:
+            resource["id"] = existing["id"]
+            return api("PUT", f"{path}/{existing['id']}", resource)
         return api("POST", path, resource)
 
     @staticmethod

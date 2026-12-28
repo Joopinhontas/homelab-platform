@@ -15,6 +15,9 @@ const answers = {
   quality: "", username: "", password: "",
   vpn: true, vpn_ack: false, vpn_key: "", vpn_country: "",
 };
+let guided = false; // chosen on the last question
+let lesson = 0; // the one on screen in the guided mode
+let afresh = false; // questions asked again instead of going on
 
 const gigabytes = (kb) => {
   const value = kb / 1048576;
@@ -199,7 +202,7 @@ const screens = [
       const disk = info.disks.find((one) => one.path === base.value.trim());
       space.textContent = disk
         ? t(`${gigabytes(disk.free_kb)} libres sur ${gigabytes(disk.total_kb)}.`, `${gigabytes(disk.free_kb)} free of ${gigabytes(disk.total_kb)}.`)
-          + (disk === best && most.length > 1 ? ` ${t("C'est le disque qui a le plus de place.", "This is the disk with the most space.")}` : "")
+          + ` ${t("Proposé d'après tes disques, tu peux le changer.", "Suggested from your disks, you can change it.")}`
         : t("La place libre sera vérifiée à l'étape suivante.", "Free space is checked on the next step.");
       picture.replaceChildren(tree(base.value.trim() || "/"));
     };
@@ -359,11 +362,17 @@ const screens = [
       });
   },
   function summary() {
+    const offer = !info.locked;
+    const pick = (value) => {
+      guided = value === "guide";
+      screen.querySelector("button.go").textContent = goes();
+    };
+    const goes = () => (offer && guided ? t("Commencer le guide", "Start the guide") : t("Installer", "Install"));
     const line = (name, value) => [el("dt", {}, name), el("dd", {}, value)];
     return question(
       t("Tout est bon ?", "All good?"),
       t("Rien n'est encore installé. Tu peux revenir en arrière.", "Nothing is installed yet. You can still go back."),
-      el("dl", { class: "summary" },
+      [el("dl", { class: "summary" },
         line(t("Langue", "Language"), answers.audio === "french" ? t("Français d'abord", "French first") : t("Version originale", "Original language")),
         folders && line(t("Films", "Movies"), folders.layout.MOVIES_DIR),
         folders && line(t("Séries", "Shows"), folders.layout.SHOWS_DIR),
@@ -375,12 +384,18 @@ const screens = [
         line("VPN", answers.vpn ? `Proton VPN, ${countryName(answers.vpn_country)}` : t("Non, adresse IP visible", "No, IP address visible")),
         info.gpu ? line(t("Puce graphique", "Graphics chip"), t("Détectée, utilisée pour la vidéo", "Found, used for video")) : [],
         info.moved_ports.length ? line("Ports", t("Changés, car déjà pris : ", "Changed, already in use: ") + info.moved_ports.join(", ")) : []),
+      offer && el("div", { class: "block" }, group(t("Comment installer", "How to install"),
+        choice("mode", "auto", t("Tout installer pour moi (recommandé)", "Install everything for me (recommended)"),
+          t("Tu regardes, tout se branche tout seul.", "You watch, everything connects by itself."), guided ? "guide" : "auto", pick),
+        choice("mode", "guide", t("Guide-moi, je veux apprendre", "Guide me, I want to learn"),
+          t("Douze étapes à faire toi-même, expliquées et vérifiées.", "Twelve steps to do yourself, explained and checked."), guided ? "guide" : "auto", pick)))],
       async () => {
-        await call("/api/install", sentAnswers());
+        await call(offer && guided ? "/api/guide" : "/api/install", sentAnswers());
+        lesson = 0;
         await refresh();
         return false;
       },
-      t("Installer", "Install"));
+      goes());
   },
 ];
 
@@ -402,6 +417,7 @@ const CONCERNED = {
 const PART_OF = { flaresolverr: "prowlarr", unpackerr: "up", gluetun: "up" };
 
 function drawMap() {
+  if (info.phase === "guided") return drawLessonMap();
   const status = Object.fromEntries(info.steps.map((item) => [item.id, item.status]));
   const asking = info.phase === "questions";
   const states = {};
@@ -419,7 +435,30 @@ function drawMap() {
   network.watch(asking ? null : busy || null);
 }
 
+/* Guided mode: what is checked is lit, what this lesson connects is pointed at. */
+function drawLessonMap() {
+  const status = Object.fromEntries(info.steps.map((item) => [item.id, item.status]));
+  const states = {};
+  for (const id of Object.keys(NODES)) {
+    const own = status[PART_OF[id] || id];
+    states[id] = own === "done" || own === "running" ? { done: "on", running: "running" }[own] : status.up === "done" ? "ready" : "waiting";
+  }
+  if (!info.guide.vpn) delete states.gluetun;
+  network.set(states, (link) => status[link.step] === "done");
+  const id = info.guide.lessons[lesson].id;
+  network.point(id === "start" ? Object.keys(states) : id === "folders" ? CONCERNED.folder : NODES[id] ? [id] : []);
+  network.watch(NODES[id] ? id : null);
+}
+
 function drawProgress() {
+  if (info.phase === "guided") {
+    const { lessons, done } = info.guide;
+    const now = t(`Étape ${lesson + 1} sur ${lessons.length}`, `Step ${lesson + 1} of ${lessons.length}`);
+    $("progress").replaceChildren(
+      el("span", { class: "marks", "aria-hidden": "true" }, lessons.map(({ id }) => el("i", { class: done.includes(id) ? "past" : "" }))), now);
+    return;
+  }
+  if (info.phase === "questions" && info.resume && !afresh) return $("progress").replaceChildren();
   const done = info.steps.filter((item) => item.status === "done").length;
   const [now, all] = info.phase === "questions" ? [step + 1, screens.length] : [done, info.steps.length];
   const text = info.phase === "questions" ? t(`Étape ${now} sur ${all}`, `Step ${now} of ${all}`)
@@ -427,6 +466,88 @@ function drawProgress() {
   $("progress").replaceChildren(...(text ? [
     el("span", { class: "marks", "aria-hidden": "true" }, Array.from({ length: all }, (_, i) => el("i", { class: i < now ? "past" : "" }))),
     text] : []));
+}
+
+/* ---- Guided mode ---- */
+
+const hostName = () => (location.hostname === "127.0.0.1" ? "localhost" : location.hostname);
+
+/* One value to type in a field. The password is only named, never shown. */
+function typed(item) {
+  const shown = el("span", { class: item.copy ? "" : "said" }, item.secret ? "••••••••" : item[lang]);
+  const name = typeof item.name === "string" ? item.name : item.name[lang];
+  return [el("dt", {}, name), el("dd", {}, shown, item.copy && copyButton(item[lang], name))];
+}
+
+function doing(item, names) {
+  return el("li", {},
+    el("p", {}, t(item.fr, item.en)),
+    item.command && command(item.command),
+    item.app && el("a", {
+      class: "small", target: "_blank", rel: "noopener", href: `http://${hostName()}:${info.ports[item.app]}${item.path}`,
+    }, t(`Ouvrir ${names[item.app]}`, `Open ${names[item.app]}`)),
+    item.values.length > 0 && el("dl", { class: "values" }, item.values.map(typed)));
+}
+
+function guiding() {
+  const { lessons, done, busy, problems } = info.guide;
+  const now = lessons[lesson], passed = done.includes(now.id), last = lesson === lessons.length - 1;
+  const names = Object.fromEntries(Object.entries(NODES).map(([id, [name]]) => [id, name]));
+  const running = info.steps.find((item) => item.status === "running" && item.note);
+  const send = async (path, body) => {
+    try {
+      await call(path, body);
+      await refresh();
+    } catch {
+      lost();
+    }
+  };
+  const go = (by) => { lesson += by; info.guide.problems = []; draw(); };
+  const main = passed && !last && !busy
+    ? el("button", { class: "go", type: "button", onclick: () => go(1) }, t("Étape suivante", "Next step"))
+    : el("button", { class: "go", type: "button", "aria-disabled": busy ? "true" : null, onclick: () => busy || send("/api/lesson", { id: now.id, how: "verify" }) },
+      busy ? t("Un instant…", "One moment…") : t("Vérifier", "Check"));
+  return [
+    ...heading(t(now.title.fr, now.title.en), t(now.goal.fr, now.goal.en)),
+    el("p", { class: "lead" }, t(now.why.fr, now.why.en)),
+    el("ol", { class: "todo" }, now.actions.map((item) => doing(item, names))),
+    passed && !busy && el("p", { class: "passed" }, mark("done"), t("Fait et vérifié", "Done and checked")),
+    !busy && problems.length > 0 && el("div", { class: "problem", role: "alert", tabindex: "-1" },
+      el("b", {}, t("Pas encore", "Not yet")),
+      el("ul", {}, problems.map((item) => el("li", {}, t(item.fr, item.en), item.detail && el("pre", {}, item.detail))))),
+    el("div", { class: "actions" }, main,
+      now.auto && !passed && !busy && el("button", { class: "back", type: "button", onclick: () => send("/api/lesson", { id: now.id, how: "do" }) },
+        t("Fais cette étape pour moi", "Do this step for me"))),
+    busy && el("p", { class: "hint", role: "status" }, busy === "resume" ? t("Je regarde ce qui est déjà fait.", "Looking at what is already done.")
+      : running ? running.note[lang] : t("Je regarde tes applications pour de vrai.", "Looking at your apps for real.")),
+    el("details", {},
+      el("summary", {}, t("En savoir plus", "Learn more")),
+      el("p", {}, t(now.more.fr, now.more.en)),
+      el("p", {}, el("a", { href: now.link, target: "_blank", rel: "noopener" }, t("Documentation officielle", "Official documentation")))),
+    !busy && el("p", { class: "plain-actions" },
+      lesson > 0 && el("button", { class: "link", type: "button", onclick: () => go(-1) }, t("Étape précédente", "Previous step")),
+      el("button", { class: "link", type: "button", onclick: () => send("/api/automatic", {}) }, t("Finir automatiquement", "Finish automatically"))),
+  ];
+}
+
+/* ./install.sh was started again in the middle of the guide. */
+function resuming() {
+  const { answers: before, done } = info.resume;
+  const password = el("input", { type: "password", autocomplete: "current-password", onfocus: () => network.lids("shut"), onblur: () => network.lids("open") });
+  const key = before.vpn && !info.saved.vpn_key_known && el("textarea", { spellcheck: "false", autocomplete: "off" });
+  step = 0;
+  return question(
+    t("Reprends où tu en étais", "Pick up where you left off"),
+    t(`Étapes déjà faites : ${done.length} sur 12. Je les vérifie à nouveau.`, `Steps already done: ${done.length} of 12. I will check them again.`),
+    [field("password", t("Mot de passe", "Password"), t(`Celui choisi pour ${before.username}. Il n'a pas été enregistré.`, `The one chosen for ${before.username}. It was not saved.`), password),
+      key && field("vpn_key", t("Fichier WireGuard, ou sa ligne PrivateKey", "WireGuard file, or its PrivateKey line"), "", key),
+      el("p", { class: "block" }, el("button", { class: "link", type: "button", onclick: () => { afresh = true; draw(); } }, t("Recommencer les questions", "Start the questions again")))],
+    async () => {
+      await call("/api/guide", { resume: true, password: password.value, vpn_key: key ? key.value : "" });
+      lesson = -1; // the first one that is not done
+      await refresh();
+      return false;
+    });
 }
 
 /* ---- Installation and end ---- */
@@ -470,7 +591,7 @@ function installing() {
 }
 
 function finished() {
-  const here = location.hostname === "127.0.0.1" ? "localhost" : location.hostname;
+  const here = hostName();
   const address = `http://${here}:${info.ports.dashboard}`;
   const away = info.lan_ip && info.lan_ip !== here && `http://${info.lan_ip}:${info.ports.dashboard}`;
   return [
@@ -506,8 +627,11 @@ function draw(quiet = false) {
   document.documentElement.lang = lang;
   document.title = t("Médiathèque : installation", "Media stack: installation");
   document.querySelectorAll("[data-lang]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.lang === lang)));
-  const content = info.phase === "done" ? finished() : info.phase === "questions" ? screens[step]() : installing();
-  $("stage").className = `stage ${info.phase}${info.phase === "questions" && step === 0 ? " welcome" : ""}`;
+  if (info.phase === "guided" && lesson < 0) lesson = Math.max(0, info.guide.lessons.findIndex(({ id }) => !info.guide.done.includes(id)));
+  const again = info.phase === "questions" && info.resume && !afresh;
+  const content = info.phase === "done" ? finished() : info.phase === "guided" ? guiding()
+    : again ? resuming() : info.phase === "questions" ? screens[step]() : installing();
+  $("stage").className = `stage ${info.phase}${info.phase === "questions" && step === 0 && !again ? " welcome" : ""}`;
   drawProgress();
   drawMap();
   network.lids("open");
@@ -526,15 +650,27 @@ async function refresh() {
   try {
     fresh = await call("/api/state");
   } catch {
-    if (before === "installing") lost();
+    if (before === "installing" || before === "guided") lost();
     return;
   }
-  const state = JSON.stringify([fresh.phase, fresh.steps, fresh.error, lang]);
+  const state = JSON.stringify([fresh.phase, fresh.steps, fresh.error, fresh.guide, lang]);
   if (before === "questions" && fresh.phase === "questions") return;
+  const looked = before === "guided" && info.guide?.busy === "resume" && !fresh.guide?.busy;
   info = fresh;
   if (state === drawn) return;
   drawn = state;
+  if (looked) lesson = -1;
+  const inside = screen.contains(document.activeElement);
   draw(before === info.phase);
+  if (info.phase === "guided") {
+    // Straight to what matters: what is missing, or the next step.
+    const passed = info.guide.done.includes(info.guide.lessons[lesson].id);
+    $("live").textContent = info.guide.busy ? "" : passed ? t("Fait et vérifié", "Done and checked") : "";
+    const next = screen.querySelector(".problem") || screen.querySelector("button.go");
+    if (before === "guided" && inside) next.focus({ preventScroll: true });
+    if (before === "guided" && !info.guide.busy) next.scrollIntoView({ block: "nearest", behavior: calm.matches ? "auto" : "smooth" });
+    return;
+  }
   const running = info.steps.find((item) => item.status === "running");
   $("live").textContent = info.phase === "done" ? t("Installation terminée", "Installation finished")
     : info.phase === "failed" ? info.error[lang] : running ? running[lang] : "";
@@ -570,6 +706,9 @@ document.querySelectorAll("[data-lang]").forEach((button) => button.addEventList
   if (answers.folders === "manual") for (const name of ["movies_dir", "shows_dir", "downloads_dir"]) answers[name] = saved[name];
   answers.vpn = saved.vpn || !info.again;
   answers.vpn_country = saved.vpn_country || info.countries[0];
+  lesson = -1;
   draw();
-  setInterval(() => { if (info.phase === "installing") refresh(); }, 1000);
+  // Opened again after the end: the terminal can close too.
+  if (info.phase === "done") call("/api/seen", {}).catch(() => {});
+  setInterval(() => { if (info.phase === "installing" || info.guide?.busy) refresh(); }, 1000);
 })();

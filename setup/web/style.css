@@ -279,6 +279,55 @@ ol.steps { list-style: none; padding: 0; margin-top: 1.4rem; }
 .chip { min-height: 2.7rem; padding: 0 0.8rem; margin: 0.3rem 0.4rem 0 0; border: 1.5px solid var(--edge); border-radius: var(--round); background: none; color: var(--text); cursor: pointer; overflow-wrap: anywhere; }
 .chip:hover { border-color: var(--text); background: var(--panel); }
 
+/* ---- Things to copy, and the lessons of the guided mode ---- */
+.command {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-top: 0.4rem;
+  padding: 0.45rem 0.45rem 0.45rem 0.9rem;
+  border-radius: var(--round);
+  background: var(--panel);
+}
+.command code { flex: 1; min-width: 0; }
+.key { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.key code { flex: 1 1 11rem; font-weight: 400; }
+
+.todo { list-style: none; counter-reset: todo; padding: 0; margin-top: 1.5rem; }
+.todo > li { counter-increment: todo; position: relative; padding: 0.9rem 0 0.9rem 2.6rem; border-top: 1px solid var(--line); }
+.todo > li::before {
+  content: counter(todo);
+  position: absolute;
+  left: 0;
+  top: 0.85rem;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1.5px solid var(--edge);
+  border-radius: 50%;
+  font-size: 0.92rem;
+  font-weight: 750;
+}
+.todo .small { margin-top: 0.6rem; }
+.todo .command .small, .values .small { margin-top: 0; }
+.values { display: grid; grid-template-columns: minmax(6.5rem, auto) 1fr; gap: 0.3rem 1rem; align-items: center; margin-top: 0.6rem; }
+.values dt { color: var(--soft); font-size: 0.92rem; }
+.values dd { display: flex; align-items: center; justify-content: space-between; gap: 0.7rem; min-width: 0; min-height: 2.7rem; font-weight: 650; }
+.values dd > span { min-width: 0; overflow-wrap: anywhere; }
+.values .said { font-weight: 400; }
+.passed { display: flex; align-items: center; gap: 0.7rem; margin-top: 1.5rem; padding: 0.9rem 1rem; border: 2px solid var(--signal); border-radius: var(--round); font-weight: 750; }
+.passed .mark { color: var(--signal); }
+.problem ul { padding-left: 1.2rem; }
+.problem li { margin-top: 0.35rem; }
+details { margin-top: 1.7rem; border-top: 1px solid var(--line); }
+summary { padding: 0.8rem 0; min-height: 2.7rem; font-weight: 650; cursor: pointer; }
+details p { color: var(--soft); max-width: 34rem; }
+details p + p { margin: 0.5rem 0 1rem; }
+.plain-actions { display: flex; flex-wrap: wrap; gap: 0 1.6rem; border-top: 1px solid var(--line); padding-top: 0.6rem; }
+.link { min-height: 2.7rem; padding: 0; border: 0; background: none; color: var(--soft); text-decoration: underline; text-underline-offset: 0.22em; cursor: pointer; }
+.link:hover { color: var(--text); }
+
 .locked main { margin: auto; padding: 2rem; }
 .locked h1 { font-size: 1.5rem; margin-top: 2rem; }
 .locked p { margin-top: 0.6rem; color: var(--soft); }
@@ -309,6 +358,10 @@ ol.steps { list-style: none; padding: 0; margin-top: 1.4rem; }
   .node span { top: 1rem; }
   .steps li { grid-template-columns: 1.4rem 1fr; }
   .steps .state { grid-column: 2; text-align: left; margin-top: -0.8rem; }
+  .command { flex-direction: column; align-items: stretch; padding: 0.7rem; }
+  .values { grid-template-columns: 1fr; gap: 0; }
+  .values dt { margin-top: 0.4rem; }
+  .todo > li { padding-left: 2.3rem; }
   .maker { font-size: 0.82rem; }
   .langs button { padding: 0 0.45rem; }
 }

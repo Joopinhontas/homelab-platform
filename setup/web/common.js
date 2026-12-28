@@ -30,3 +30,35 @@ const marks = {
   failed: () => el("path", { d: "M4 4l12 12M16 4L4 16", fill: "none", stroke: "currentColor", "stroke-width": 3, "stroke-linecap": "round" }),
 };
 const mark = (name) => el("svg", { class: "mark", viewBox: "0 0 20 20", "aria-hidden": "true" }, marks[name]());
+
+const say = (text) => { $("live").textContent = text; };
+
+/* On a home network the page has no https, where browsers hide the modern
+   clipboard: fall back on the older way. */
+async function copy(text, button) {
+  let done = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    done = true;
+  } catch {
+    const box = el("textarea", { class: "hidden", readonly: true });
+    box.value = text;
+    document.body.append(box);
+    box.select();
+    done = document.execCommand("copy");
+    box.remove();
+    button.focus();
+  }
+  const label = button.textContent;
+  if (button.dataset.busy) return;
+  button.dataset.busy = "1";
+  button.textContent = done ? t("Copié", "Copied") : t("Copie refusée", "Copy refused");
+  say(button.textContent);
+  setTimeout(() => { button.textContent = label; delete button.dataset.busy; }, 1600);
+}
+const copyButton = (text, name) => el("button", {
+  type: "button", class: "small", "aria-label": `${t("Copier", "Copy")} ${name}`,
+  onclick: (event) => copy(text, event.currentTarget),
+}, t("Copier", "Copy"));
+
+const command = (text) => el("div", { class: "command" }, el("code", {}, text), copyButton(text, text));

@@ -17,9 +17,10 @@ import traceback
 import urllib.parse
 
 import folders
+import guide
 import pages
 from folders import Invalid
-from stack import ApiError, Stack, StepError, bazarr_conf, qbittorrent_conf
+from stack import ApiError, StepError, bazarr_conf, qbittorrent_conf
 
 RUN = "/run/setup"
 PORTS = {
@@ -214,6 +215,10 @@ class Assistant:
         if self.host.get("FOLDERS_LOCKED") == "1":
             self.locked = folders.saved_layout(self.current, self.host["LOCKED_DIR"])
         self.checked = {}  # what was typed: the layout decided
+        # Guided mode: the lessons, their checks, and what was saved last time.
+        self.saved_guide = guide.from_save(read("guide.saved"))
+        self.job = None  # answers, environment, stack and folders of this run
+        self.lessons, self.done, self.busy, self.problems = [], set(), "", []
 
     # ---- Requests to install.sh ----
 
@@ -348,6 +353,14 @@ class Assistant:
             "gpu": self.host.get("GPU") == "1",
             "root": self.host.get("ROOT", ""),
             "locked": self.locked,
+            "resume": self.saved_guide,
+            "guide": self.phase == "guided" and {
+                "lessons": self.lessons,
+                "done": [name for name in guide.IDS if name in self.done],
+                "busy": self.busy,
+                "problems": self.problems,
+                "vpn": self.job["answers"]["vpn"],
+            },
             "again": bool(saved.get("SETUP_USERNAME")),
             "saved": {
                 "lang": saved.get("SETUP_LANG", ""),
@@ -370,18 +383,39 @@ class Assistant:
 
     # ---- Installation ----
 
-    def start(self, raw):
+    def prepare(self, raw):
+        """Checks the answers, then gets ready to install with them."""
         answers = validate(raw, self.current.get("WIREGUARD_PRIVATE_KEY", ""))
+        answers["layout"] = self.check_folders(raw)["layout"]
+        keys = {
+            name: self.current.get(f"{name.upper()}_API_KEY") or secrets.token_hex(16)
+            for name in KEYS
+        }
+        keys["bazarr"] = self.bazarr_key
+        env = render_env(answers, self.host, keys, self.current)
+        self.current = parse_env(env)
+        ports = {name: self.port(name) for name in PORTS}
+        stack = guide.Checks(answers, keys, ports, self.host.get("LAN_IP", ""))
+        # The folders may still change until a first installation is complete.
+        stack.movable = not self.locked
+        return {"answers": answers, "env": env, "stack": stack}
+
+    def start(self, raw):
         if self.phase in ("installing", "done"):
             return
-        answers["layout"] = self.check_folders(raw)["layout"]
+        job = self.prepare(raw)
         with self.lock:
             if self.phase in ("installing", "done"):
                 return
-            self.phase, self.error, self.warnings = "installing", None, []
-            for step in self.steps:
-                step.update(status="waiting", note="")
-        threading.Thread(target=self.install, args=(answers,), daemon=True).start()
+            self.begin(job)
+
+    def begin(self, job):
+        self.job, self.error, self.warnings = job, None, []
+        for step in self.steps:
+            step.update(status="waiting", note="")
+        self.phase = "installing"
+        write("guide", "")  # nothing left to go on with later
+        threading.Thread(target=self.install, args=(job,), daemon=True).start()
 
     def note(self, step, fr, en):
         step["note"] = {"fr": fr, "en": en}
@@ -391,23 +425,12 @@ class Assistant:
         with open(os.path.join(RUN, "progress"), "a", encoding="utf-8") as handle:
             handle.write(line)
 
-    def install(self, answers):
-        step = self.steps[0]
+    def install(self, job):
+        answers, step = job["answers"], self.steps[0]
         try:
-            keys = {
-                name: self.current.get(f"{name.upper()}_API_KEY") or secrets.token_hex(16)
-                for name in KEYS
-            }
-            keys["bazarr"] = self.bazarr_key
-            env = render_env(answers, self.host, keys, self.current)
-            self.current = parse_env(env)
-            ports = {name: self.port(name) for name in PORTS}
-            stack = Stack(answers, keys, ports, self.host.get("LAN_IP", ""))
-            # The folders may still change until a first installation is complete.
-            stack.movable = not self.locked
             for step in self.steps:
                 step["status"] = "running"
-                self.run_step(step, stack, answers, env)
+                self.run_step(step, job["stack"], answers, job["env"])
                 step["status"] = "done"
                 self.tell_terminal(answers, step, "[ok]")
             self.phase = "done"
@@ -436,27 +459,181 @@ class Assistant:
         self.phase = "failed"
         write("result", "failed\n" + self.error[answers["lang"]] + "\n" + self.error["detail"])
 
-    def host_step(self, word, fr, en, timeout, watch=None):
-        code, log = self.ask_host(word, timeout=timeout, watch=watch)
+    # ---- Guided mode ----
+
+    def start_guide(self, raw):
+        """The same answers as the automatic mode, then one lesson at a time."""
+        if self.locked:
+            raise Invalid("", "Cette installation est déjà terminée.", "This installation is already complete.")
+        if self.phase in ("guided", "installing", "done"):
+            return
+        resumed = self.saved_guide if raw.get("resume") else None
+        if resumed:
+            raw = {**resumed["answers"], "password": raw.get("password", ""),
+                   "vpn_key": raw.get("vpn_key", ""), "vpn_ack": True}
+        job = self.prepare(raw)
+        layout = job["answers"]["layout"]
+        with self.lock:
+            if self.phase in ("guided", "installing", "done"):
+                return
+            self.job, self.error, self.problems, self.done = job, None, [], set()
+            self.kept = raw
+            self.lessons = guide.lessons(
+                job["stack"], layout, self.host.get("ROOT", ""), self.host.get("DOCKER", "docker")
+            )
+            self.write_settings(job["answers"], job["stack"], job["env"])
+            for step in self.steps:
+                step.update(status="waiting", note="")
+            self.phase, self.busy = "guided", "resume" if resumed else ""
+            self.save_guide()
+        if resumed:
+            threading.Thread(target=self.look_again, args=(resumed["done"],), daemon=True).start()
+
+    def save_guide(self):
+        write("guide", guide.to_save(self.kept, self.done))
+
+    def look_again(self, before):
+        """After a restart: trusts what is there, not what was written down."""
+        try:
+            for name in guide.IDS[:-1]:
+                problems = self.look(name)
+                if problems:
+                    if name in before and not self.problems:
+                        self.problems = problems
+                    if name in ("folders", "env", "start"):
+                        break  # nothing can answer without them
+                elif name in before or name in ("folders", "env", "start"):
+                    self.passed(name)
+        finally:
+            self.busy = ""
+
+    def look(self, name):
+        """The real check of a lesson: what is missing, or an empty list."""
+        job = self.job
+        if name in ("folders", "env"):
+            code, facts = self.ask_host("inspect", "\n".join(guide.folder_list(job["answers"]["layout"])))
+            if code:
+                return [guide.missing("Le contrôle n'a pas abouti.", "The check could not finish.", facts)]
+            problems = guide.read_facts(facts)[name]
+            if name == "env" and not problems:
+                # Keeps the lines you added by hand.
+                self.current = {**parse_env(read("current.env")), **self.current}
+            return problems
+        if name == "start":
+            code, facts = self.ask_host("state")
+            if code:
+                return [guide.missing("Docker ne lit pas encore ce projet.", "Docker does not read this project yet.", facts)]
+            return guide.read_containers(facts)
+        return job["stack"].verify(name)
+
+    def passed(self, name):
+        self.done.add(name)
+        for step in self.steps:
+            if step["id"] in dict(guide.LESSONS)[name]:
+                step["status"] = "done"
+        self.save_guide()
+
+    def work(self, name, how):
+        """Checks one lesson, or does it. The page follows in /api/state."""
+        if name not in guide.IDS or how not in ("verify", "do") or (name, how) == ("check", "do"):
+            raise ValueError(name)
+        with self.lock:
+            if self.phase != "guided" or self.busy:
+                return
+            self.busy, self.problems = name, []
+        threading.Thread(target=self.do_lesson, args=(name, how), daemon=True).start()
+
+    def do_lesson(self, name, how):
+        job = self.job
+        steps = [step for step in self.steps if step["id"] in dict(guide.LESSONS)[name]]
+        try:
+            if how == "do":
+                if name == "folders":
+                    self.finish_folders()
+                for step in steps:
+                    step["status"] = "running"
+                    self.run_step(step, job["stack"], job["answers"], job["env"])
+                    step["status"] = "done"
+            problems = self.look(name)
+            if not problems and how == "verify":
+                self.finish(name, steps)
+            if problems:
+                self.refuse(steps, problems)
+                return
+            self.passed(name)
+            if name == "check":
+                self.phase = "done"
+                write("guide", "")
+                write("result", "done")
+        except (StepError, Invalid) as error:
+            self.refuse(steps, [guide.missing(error.fr, error.en, getattr(error, "detail", ""))])
+        except Exception as error:  # the page must always say what happened
+            traceback.print_exc()
+            said = f"{type(error).__name__}: {error}".replace(job["answers"]["password"], "***")[:400]
+            self.refuse(steps, [guide.missing(f"Le contrôle a échoué. {said}", f"The check failed. {said}")])
+        finally:
+            self.busy = ""
+
+    def refuse(self, steps, problems):
+        for step in steps:
+            step["status"] = "waiting"
+        self.problems = problems
+
+    def finish_folders(self):
+        layout = self.job["answers"]["layout"]
+        self.host_step(
+            "folders_make",
+            "Impossible de créer les dossiers.",
+            "The folders could not be created.",
+            60,
+            argument="\n".join(guide.folder_list(layout)),
+        )
+
+    def finish(self, name, steps):
+        """Adds the fine settings that nobody wants to type, with the functions
+        of the automatic mode. They leave what is already right as it is."""
+        if name == "env":
+            self.finish_folders()
+        elif name == "recyclarr":
+            self.job["stack"].setup_language()
+        elif name == "start":
+            self.job["stack"].speak()
+        elif name not in ("folders", "check"):
+            for step in steps:
+                self.run_step(step, self.job["stack"], self.job["answers"], self.job["env"])
+
+    def go_automatic(self):
+        """Leaves the guided mode. What was done by hand is found and kept."""
+        with self.lock:
+            if self.phase != "guided" or self.busy:
+                return
+            job = self.job
+            job["env"] = render_env(job["answers"], self.host, job["stack"].keys, self.current)
+            self.begin(job)
+
+    def host_step(self, word, fr, en, timeout, watch=None, argument=""):
+        code, log = self.ask_host(word, argument, timeout=timeout, watch=watch)
         if code:
             raise StepError(fr, en, log[-1200:])
         return log
 
+    def write_settings(self, answers, stack, env):
+        """The three files of the "files" step, for install.sh or for you."""
+        layout = answers["layout"]
+        write("env.new", env)
+        write("folders.new", "\n".join(guide.folder_list(layout)) + "\n")
+        write(
+            "qBittorrent.conf",
+            qbittorrent_conf(
+                answers["username"], answers["password"], self.port("qbittorrent"), self.port("torrent"), layout
+            ),
+        )
+        write("bazarr.yaml", bazarr_conf(stack.keys["bazarr"]))
+
     def run_step(self, step, stack, answers, env):
         name = step["id"]
         if name == "files":
-            write("env.new", env)
-            write(
-                "qBittorrent.conf",
-                qbittorrent_conf(
-                    answers["username"],
-                    answers["password"],
-                    self.port("qbittorrent"),
-                    self.port("torrent"),
-                    answers["layout"],
-                ),
-            )
-            write("bazarr.yaml", bazarr_conf(stack.keys["bazarr"]))
+            self.write_settings(answers, stack, env)
             self.host_step(
                 "files",
                 "Impossible de créer les dossiers.",
@@ -582,6 +759,15 @@ class Handler(pages.Handler):
                 return self.reply(200, self.assistant.check_folders(data))
             if self.path == "/api/install":
                 self.assistant.start(data)
+                return self.reply(202, {"ok": True})
+            if self.path == "/api/guide":
+                self.assistant.start_guide(data)
+                return self.reply(202, {"ok": True})
+            if self.path == "/api/lesson":
+                self.assistant.work(str(data.get("id")), str(data.get("how")))
+                return self.reply(202, {"ok": True})
+            if self.path == "/api/automatic":
+                self.assistant.go_automatic()
                 return self.reply(202, {"ok": True})
             if self.path == "/api/seen":
                 if self.assistant.phase == "done":

@@ -54,9 +54,6 @@ main h2 { margin-top: 2.2rem; font-size: 1.05rem; font-weight: 750; font-stretch
 .door form { max-width: 26rem; }
 .summary .plain { font-weight: 400; }
 
-.key { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
-.key code { flex: 1 1 11rem; font-weight: 400; }
-
 .places { list-style: none; padding: 0; margin-top: 1rem; }
 .places li {
   display: grid;
@@ -70,17 +67,6 @@ main h2 { margin-top: 2.2rem; font-size: 1.05rem; font-weight: 750; font-stretch
 .places div:last-child { grid-column-end: -1; }
 
 .line { margin-top: 1.1rem; }
-.command {
-  display: flex;
-  align-items: center;
-  gap: 0.8rem;
-  margin-top: 0.4rem;
-  padding: 0.45rem 0.45rem 0.45rem 0.9rem;
-  border-radius: var(--round);
-  background: var(--panel);
-}
-.command code { flex: 1; min-width: 0; }
-
 .index { list-style: none; padding: 0; margin-top: 1.8rem; }
 .index li { padding: 0.8rem 0; border-top: 1px solid var(--line); }
 .index a { display: inline-block; padding-block: 0.15rem; font-size: 1.22rem; font-weight: 750; font-stretch: 108%; }
@@ -107,7 +93,4 @@ main h2 { margin-top: 2.2rem; font-size: 1.05rem; font-weight: 750; font-stretch
 @media (max-width: 44rem) {
   .places li, .places.two li { grid-template-columns: 1fr; }
   .places div:last-child { grid-column-end: auto; }
-}
-@media (max-width: 26rem) {
-  .command { flex-direction: column; align-items: stretch; padding: 0.7rem; }
 }

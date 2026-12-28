@@ -7,6 +7,7 @@ backups/
 .env
 .env.previous
 .setup/
+.guide
 __pycache__/
 
 # Etat d'execution de la stack media (jamais commite : cles API, mots de passe, medias)
