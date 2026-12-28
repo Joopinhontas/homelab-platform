@@ -7,26 +7,27 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preload" href="archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script src="common.js" defer></script>
+<script src="field.js" defer></script>
+<script src="map.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
 <header class="bar">
-  <span class="brand">Media stack</span>
+  <div class="brand">
+    <span>Media stack</span>
+    <a class="maker" href="https://joopinslab.com" target="_blank" rel="noopener"><img src="joopinslab.svg" alt="" width="30" height="28">by Joopin's Lab</a>
+  </div>
+  <p class="progress" id="progress"></p>
   <div class="langs" role="group" aria-label="Language / Langue">
     <button type="button" data-lang="fr" lang="fr">Français</button>
     <button type="button" data-lang="en" lang="en">English</button>
   </div>
 </header>
-<div class="stage">
-  <!-- Film leader: the countdown shown before a movie starts. -->
-  <div class="leader" aria-hidden="true">
-    <svg viewBox="0 0 400 400">
-      <path id="sweep" class="sweep" d=""/>
-      <path class="cross" d="M200 0V400M0 200H400"/>
-      <circle class="ring" cx="200" cy="200" r="168"/>
-      <circle class="ring" cx="200" cy="200" r="150"/>
-    </svg>
-    <span id="count"></span>
+<div class="stage" id="stage">
+  <div class="scene" id="scene">
+    <!-- The owl and the apps, drawn by map.js. The page says the same in words. -->
+    <div class="map" id="map" aria-hidden="true"></div>
   </div>
   <main id="screen" tabindex="-1"></main>
 </div>

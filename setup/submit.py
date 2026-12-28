@@ -23,12 +23,20 @@ def call(path, data):
             "Authorization": f"Bearer {token}",
         },
     )
-    urllib.request.urlopen(request, timeout=90).read()
+    return json.loads(urllib.request.urlopen(request, timeout=90).read())
 
 
 answers = dict(line.rstrip("\n").split("=", 1) for line in sys.stdin if "=" in line)
 LANG = "fr" if answers.get("lang") == "fr" else "en"
 try:
+    if not call("/api/folders", answers)["hardlinks"]:
+        print(
+            "Attention : ces dossiers ne peuvent pas partager les mêmes fichiers. Un film terminé"
+            " sera copié, et prendra deux fois sa place tant que le partage dure."
+            if LANG == "fr"
+            else "Warning: these folders cannot share the same files. A finished movie will be"
+            " copied, and take twice its space for as long as it is shared."
+        )
     call("/api/install", answers)
 except urllib.error.HTTPError as error:
     problem = json.loads(error.read())

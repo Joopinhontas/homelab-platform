@@ -7,23 +7,21 @@ it. What you type is never turned into a command.
 """
 
 import hmac
-import http.server
-import json
-import mimetypes
 import os
 import re
 import secrets
-import socket
 import sys
 import threading
 import time
 import traceback
 import urllib.parse
 
+import folders
+import pages
+from folders import Invalid
 from stack import ApiError, Stack, StepError, bazarr_conf, qbittorrent_conf
 
 RUN = "/run/setup"
-WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 PORTS = {
     "seerr": 5055,
     "jellyfin": 8096,
@@ -33,6 +31,7 @@ PORTS = {
     "bazarr": 6767,
     "qbittorrent": 8080,
     "torrent": 6881,
+    "dashboard": 8090,
 }
 KEYS = ("radarr", "sonarr", "prowlarr", "recyclarr")
 COUNTRIES = (
@@ -84,36 +83,11 @@ def parse_env(text):
     return values
 
 
-class Invalid(Exception):
-    def __init__(self, field, fr, en):
-        super().__init__(en)
-        self.field, self.fr, self.en = field, fr, en
-
-
 def wireguard_key(text):
     """Accepts the key alone, or the whole file given by ProtonVPN."""
     match = re.search(r"^\s*PrivateKey\s*=\s*(\S+)", text, re.M)
     key = (match.group(1) if match else text).strip()
     return key if re.fullmatch(r"[A-Za-z0-9+/]{43}=", key) else ""
-
-
-def validate_path(path):
-    path = path.strip()
-    if len(path) > 1:
-        path = path.rstrip("/")
-    if not path.startswith("/") or path == "/":
-        raise Invalid(
-            "data_dir",
-            "Donne le chemin complet du dossier, il commence par /.",
-            "Enter the full path of the folder, it starts with /.",
-        )
-    if len(path) > 400 or re.search(r"[\x00-\x1f:'\"$`\\]", path) or ".." in path.split("/"):
-        raise Invalid(
-            "data_dir",
-            "Ce chemin contient un caractère que Docker n'accepte pas.",
-            "This path has a character that Docker does not accept.",
-        )
-    return path
 
 
 def validate(raw, saved_key=""):
@@ -128,7 +102,6 @@ def validate(raw, saved_key=""):
         answers[name] = get(name)
         if answers[name] not in allowed:
             raise Invalid(name, "Choisis une réponse.", "Pick an answer.")
-    answers["data_dir"] = validate_path(get("data_dir"))
     answers["username"] = get("username").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,31}", answers["username"]):
         raise Invalid(
@@ -163,6 +136,12 @@ def validate(raw, saved_key=""):
         answers["vpn_country"] = get("vpn_country") or COUNTRIES[0]
         if answers["vpn_country"] not in COUNTRIES:
             raise Invalid("vpn_country", "Pays inconnu.", "Unknown country.")
+    elif raw.get("vpn_ack") not in (True, "yes", "true"):
+        raise Invalid(
+            "vpn_ack",
+            "Coche la case pour continuer sans VPN.",
+            "Tick the box to go on without a VPN.",
+        )
     return answers
 
 
@@ -173,17 +152,24 @@ def render_env(answers, host, keys, current):
         files.append("docker-compose.vpn.yml")
     if host.get("GPU") == "1":
         files.append("docker-compose.gpu.yml")
+    layout = answers["layout"]
+    if layout["SETUP_FOLDERS"] == "separate":
+        files.append("docker-compose.folders.yml")
     values = {
         "COMPOSE_FILE": ":".join(files),
         "PUID": host["PUID"],
         "PGID": host["PGID"],
         "TZ": host["TZ"],
-        "DATA_DIR": answers["data_dir"],
+        **layout,
     }
     for name in PORTS:
         values[f"{name.upper()}_PORT"] = host[f"{name.upper()}_PORT"]
     for name in KEYS:
         values[f"{name.upper()}_API_KEY"] = keys[name]
+    # For the dashboard only.
+    values["BAZARR_API_KEY"] = keys.get("bazarr", "")
+    values["LAN_IP"] = host.get("LAN_IP", "")
+    values["PROJECT_DIR"] = host.get("ROOT", "")
     if answers["vpn"]:
         values["WIREGUARD_PRIVATE_KEY"] = answers["vpn_key"]
         values["VPN_COUNTRY"] = answers["vpn_country"]
@@ -222,6 +208,12 @@ class Assistant:
         # Bazarr has no variable for its key: it is read from its settings, or
         # written there before the first start.
         self.bazarr_key = self.host.get("BAZARR_KEY") or secrets.token_hex(16)
+        # Folders of a finished installation. Pointing the apps elsewhere would
+        # make the whole library disappear from them.
+        self.locked = None
+        if self.host.get("FOLDERS_LOCKED") == "1":
+            self.locked = folders.saved_layout(self.current, self.host["LOCKED_DIR"])
+        self.checked = {}  # what was typed: the layout decided
 
     # ---- Requests to install.sh ----
 
@@ -259,20 +251,79 @@ class Assistant:
         except FileNotFoundError:
             return False
 
-    def check_folder(self, path):
-        path = validate_path(path)
+    def check_folders(self, raw):
+        """Looks at the folders for real. Returns the layout and what to tell."""
+        home, root = self.host.get("HOME", ""), self.host.get("ROOT", "")
+        if self.locked:
+            asked = str(raw.get("data_dir", "")).strip().rstrip("/")
+            if raw.get("folders") == "manual" or asked not in ("", self.locked["DATA_DIR"]):
+                raise Invalid(
+                    "data_dir",
+                    "Cette installation a déjà ses dossiers. Pour les déplacer, suis le guide"
+                    " « Disque plein » du tableau de bord.",
+                    "This installation already has its folders. To move them, follow the"
+                    ' "Disk full" guide of the dashboard.',
+                )
+            if self.locked["SETUP_FOLDERS"] in ("auto", "legacy"):
+                wanted = {"mode": "auto", "paths": [self.locked["DATA_DIR"]]}
+            else:
+                names = ("MOVIES_DIR", "SHOWS_DIR", "DOWNLOADS_DIR")
+                wanted = {"mode": "manual", "paths": [self.locked[name] for name in names]}
+        else:
+            wanted = folders.parse(raw, home, root)
+        key = (wanted["mode"], *wanted["paths"])
+        if key not in self.checked:
+            self.checked[key] = self.look_at(wanted, home, root)
+        return self.checked[key]
+
+    def look_at(self, wanted, home, root):
         with self.lock:
-            code, out = self.ask_host("folder", path)
+            code, out = self.ask_host("folders", "\n".join(wanted["paths"]))
         if code:
-            raise Invalid(
-                "data_dir",
-                "Je ne peux pas écrire à cet endroit avec ton compte. Choisis un autre"
-                " dossier, ou rends-toi propriétaire de celui-ci.",
-                "Your account cannot write there. Pick another folder, or make yourself"
-                " the owner of this one.",
+            raise StepError(
+                "Impossible de vérifier les dossiers.", "The folders could not be checked.", out
             )
-        free, total = (int(value) for value in out.split()[:2])
-        return {"path": path, "free_kb": free, "total_kb": total}
+        found, links, old = [], False, False
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if parts[0] == "links":
+                links = parts[1] == "yes"
+            elif parts[0] == "old":
+                old = True
+            elif parts[0] in ("ok", "closed", "file"):
+                found.append(parts)
+        fields = ["data_dir"] if wanted["mode"] == "auto" else folders.FIELDS
+        for field, facts in zip(fields, found):
+            if facts[0] == "file":
+                raise Invalid(
+                    field,
+                    "Ce chemin est un fichier, pas un dossier.",
+                    "This path is a file, not a folder.",
+                )
+            if facts[0] == "closed":
+                raise Invalid(
+                    field,
+                    "Ton compte ne peut pas écrire à cet endroit. Choisis un autre dossier, ou"
+                    " rends-toi propriétaire de celui-ci.",
+                    "Your account cannot write there. Pick another folder, or make yourself"
+                    " the owner of this one.",
+                )
+        # Real paths from here on: a symbolic link means nothing inside a container.
+        paths = [facts[1] for facts in found]
+        if self.locked:
+            layout = self.locked
+        else:
+            for field, path in zip(fields, paths):
+                folders.validate_path(path, field, home, root)
+            if wanted["mode"] == "manual":
+                folders.refuse_nested(paths)
+            layout = folders.layout(wanted["mode"], paths, links, home, root, old)
+        return {
+            "layout": layout,
+            "free_kb": int(found[-1][2]),
+            "hardlinks": layout["HARDLINKS"] == "yes",
+            "filled": [path for path, facts in zip(paths, found) if facts[4] == "yes"],
+        }
 
     # ---- What the page shows ----
 
@@ -285,6 +336,7 @@ class Assistant:
         return {
             "phase": self.phase,
             "steps": self.steps,
+            "pulled": read("pulled").split(),
             "error": self.error,
             "warnings": self.warnings,
             "host_alive": self.host_alive(),
@@ -294,13 +346,19 @@ class Assistant:
             "lan_ip": self.host.get("LAN_IP", ""),
             "moved_ports": self.host.get("MOVED_PORTS", "").split(),
             "gpu": self.host.get("GPU") == "1",
+            "root": self.host.get("ROOT", ""),
+            "locked": self.locked,
             "again": bool(saved.get("SETUP_USERNAME")),
             "saved": {
                 "lang": saved.get("SETUP_LANG", ""),
                 "audio": saved.get("SETUP_AUDIO", ""),
                 "quality": saved.get("SETUP_QUALITY", ""),
                 "username": saved.get("SETUP_USERNAME", ""),
+                "folders": saved.get("SETUP_FOLDERS", ""),
                 "data_dir": saved.get("DATA_DIR", ""),
+                "movies_dir": saved.get("MOVIES_DIR", ""),
+                "shows_dir": saved.get("SHOWS_DIR", ""),
+                "downloads_dir": saved.get("DOWNLOADS_DIR", ""),
                 "vpn": "vpn" in saved.get("COMPOSE_FILE", ""),
                 "vpn_country": saved.get("VPN_COUNTRY", ""),
                 "vpn_key_known": bool(saved.get("WIREGUARD_PRIVATE_KEY")),
@@ -314,6 +372,9 @@ class Assistant:
 
     def start(self, raw):
         answers = validate(raw, self.current.get("WIREGUARD_PRIVATE_KEY", ""))
+        if self.phase in ("installing", "done"):
+            return
+        answers["layout"] = self.check_folders(raw)["layout"]
         with self.lock:
             if self.phase in ("installing", "done"):
                 return
@@ -337,11 +398,13 @@ class Assistant:
                 name: self.current.get(f"{name.upper()}_API_KEY") or secrets.token_hex(16)
                 for name in KEYS
             }
+            keys["bazarr"] = self.bazarr_key
             env = render_env(answers, self.host, keys, self.current)
             self.current = parse_env(env)
-            keys["bazarr"] = self.bazarr_key
             ports = {name: self.port(name) for name in PORTS}
             stack = Stack(answers, keys, ports, self.host.get("LAN_IP", ""))
+            # The folders may still change until a first installation is complete.
+            stack.movable = not self.locked
             for step in self.steps:
                 step["status"] = "running"
                 self.run_step(step, stack, answers, env)
@@ -390,6 +453,7 @@ class Assistant:
                     answers["password"],
                     self.port("qbittorrent"),
                     self.port("torrent"),
+                    answers["layout"],
                 ),
             )
             write("bazarr.yaml", bazarr_conf(stack.keys["bazarr"]))
@@ -457,40 +521,13 @@ class Assistant:
             getattr(stack, f"setup_{name}")()
 
 
-class Handler(http.server.BaseHTTPRequestHandler):
-    server_version, sys_version = "arr-setup", ""
-    protocol_version = "HTTP/1.1"
+class Handler(pages.Handler):
+    server_version = "arr-setup"
     assistant = None
     link_token = ""  # in the link, works once
     cli_token = ""  # for install.sh in terminal mode
     sessions = set()
     allowed_hosts = set()
-
-    def log_message(self, *args):
-        """Silent: the link contains the token."""
-
-    def reply(self, status, body=b"", kind="application/json", headers=()):
-        if isinstance(body, (dict, list)):
-            body = json.dumps(body).encode()
-        elif isinstance(body, str):
-            body = body.encode()
-        self.send_response(status)
-        self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header(
-            "Content-Security-Policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self';"
-            " img-src 'self' data:; connect-src 'self'; base-uri 'none';"
-            " form-action 'none'; frame-ancestors 'none'",
-        )
-        for name, value in headers:
-            self.send_header(name, value)
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
 
     def session(self):
         for part in self.headers.get("Cookie", "").split(";"):
@@ -531,38 +568,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         cookie = f"arr_setup={session}; HttpOnly; SameSite=Strict; Path=/"
         return self.reply(303, headers=[("Location", "/"), ("Set-Cookie", cookie)])
 
-    def page(self, name, status=200):
-        if not re.fullmatch(r"[a-z0-9-]+\.(html|css|js|woff2|svg)", name):
-            return self.reply(404, {"error": "not found"})
-        try:
-            with open(os.path.join(WEB, name), "rb") as handle:
-                body = handle.read()
-        except FileNotFoundError:
-            return self.reply(404, {"error": "not found"})
-        kind = mimetypes.guess_type(name)[0] or "font/woff2"
-        if kind.startswith("text/"):
-            kind += "; charset=utf-8"
-        return self.reply(status, body, kind)
-
     def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > 64000:
-            self.close_connection = True
-            return self.reply(413, {"error": "too big"})
-        body = self.rfile.read(length)
+        data = self.json_body()
+        if data is None:
+            return
         origin = self.headers.get("Origin")
         if not self.trusted_host() or not self.session():
             return self.reply(403, {"error": "session"})
         if origin is not None and urllib.parse.urlsplit(origin).netloc != self.headers["Host"]:
             return self.reply(403, {"error": "origin"})
-        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
-            return self.reply(415, {"error": "json only"})
         try:
-            data = json.loads(body or b"{}")
-            if not isinstance(data, dict):
-                raise ValueError
-            if self.path == "/api/folder":
-                return self.reply(200, self.assistant.check_folder(str(data.get("path", ""))))
+            if self.path == "/api/folders":
+                return self.reply(200, self.assistant.check_folders(data))
             if self.path == "/api/install":
                 self.assistant.start(data)
                 return self.reply(202, {"ok": True})
@@ -579,11 +596,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.reply(404, {"error": "not found"})
 
 
-class Server(http.server.ThreadingHTTPServer):
-    daemon_threads = True
-    address_family = socket.AF_INET
-
-
 def main():
     Handler.assistant = Assistant()
     Handler.link_token = read("link_token").strip()
@@ -592,7 +604,7 @@ def main():
         sys.exit("missing token: start me with ./install.sh")
     Handler.allowed_hosts = set(Handler.assistant.host["WEB_HOSTS"].split())
     Handler.allowed_hosts.add("127.0.0.1:8000")
-    server = Server(("0.0.0.0", 8000), Handler)
+    server = pages.Server(("0.0.0.0", 8000), Handler)
     write("ready", "yes")
     server.serve_forever()
 

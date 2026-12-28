@@ -1,10 +1,12 @@
 """End-to-end checks, run by e2e.sh next to the installed apps."""
 
+import json
 import os
 import sys
 import urllib.error
 import urllib.request
 
+from folders import torrent_folders
 from stack import Api, ApiError
 
 env = os.environ
@@ -12,6 +14,7 @@ user, password = env["ARR_USERNAME"], env["ARR_PASSWORD"]
 french = env["SETUP_AUDIO"] == "french"
 fr = env["SETUP_LANG"] == "fr"
 wanted = {"1080p": "HD 1080p", "4k": "Ultra HD 4K"}[env["SETUP_QUALITY"]]
+movies, shows, downloads = env["MOVIES_PATH"], env["SHOWS_PATH"], env["DOWNLOADS_PATH"]
 failures = 0
 
 
@@ -31,6 +34,18 @@ def status(url):
         return urllib.request.build_opener(Stay).open(url, timeout=20).status
     except urllib.error.HTTPError as error:
         return error.code
+
+
+def ask(path, data=None, **headers):
+    """One request to the dashboard: status, text and headers."""
+    body = None if data is None else json.dumps(data).encode()
+    headers = {"Host": "localhost", "Content-Type": "application/json", **headers}
+    request = urllib.request.Request("http://dashboard:8000" + path, data=body, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            return answer.status, answer.read().decode(), answer.headers
+    except urllib.error.HTTPError as error:
+        return error.code, error.read().decode(), error.headers
 
 
 def refuses(api, *args, **kwargs):
@@ -69,8 +84,8 @@ for name, url in (
     check(f"{name}: login works", status(url) != 200 and isinstance(page("GET", "/initialize.json"), dict))
 
 for api, name, root in (
-    (radarr, "Radarr", "/data/media/movies"),
-    (sonarr, "Sonarr", "/data/media/tv"),
+    (radarr, "Radarr", movies),
+    (sonarr, "Sonarr", shows),
 ):
     folders = api("GET", "/rootfolder")
     check(f"{name}: folder", [f["path"].rstrip("/") for f in folders] == [root], folders)
@@ -110,14 +125,19 @@ check("qBittorrent: wrong password refused", refuses(
     torrents, "POST", "/api/v2/auth/login", form={"username": user, "password": "wrong-one"}))
 torrents("POST", "/api/v2/auth/login", form={"username": user, "password": password})
 settings = torrents("GET", "/api/v2/app/preferences")
-check("qBittorrent: folder", settings["save_path"].rstrip("/") == "/data/torrents", settings["save_path"])
-check("qBittorrent: categories", {"radarr", "sonarr"} <= set(torrents("GET", "/api/v2/torrents/categories")))
+check("qBittorrent: folder", settings["save_path"].rstrip("/") == downloads, settings["save_path"])
+places = torrent_folders(env["SETUP_FOLDERS"], downloads)
+categories = {name: item["savePath"] for name, item in torrents("GET", "/api/v2/torrents/categories").items()}
+check("qBittorrent: categories", categories == {name: places[name] for name in ("radarr", "sonarr")}, categories)
+check("qBittorrent: temporary folder",
+      (settings["temp_path_enabled"], settings["temp_path"].rstrip("/")) == (True, places["incomplete"])
+      if places["incomplete"] else not settings["temp_path_enabled"], settings["temp_path"])
 
 jellyfin = Api("http://jellyfin:8096", {"Authorization": 'MediaBrowser Client="e2e", Device="e2e", DeviceId="e2e", Version="1"'})
 session = jellyfin("POST", "/Users/AuthenticateByName", {"Username": user, "Pw": password})
 jellyfin.headers["Authorization"] += f', Token="{session["AccessToken"]}"'
 folders = {f["CollectionType"]: f["Locations"] for f in jellyfin("GET", "/Library/VirtualFolders")}
-check("Jellyfin: libraries", folders == {"movies": ["/data/media/movies"], "tvshows": ["/data/media/tv"]}, folders)
+check("Jellyfin: libraries", folders == {"movies": [movies], "tvshows": [shows]}, folders)
 
 seerr = Api("http://seerr:5055/api/v1")
 check("Seerr: ready", seerr("GET", "/settings/public")["initialized"])
@@ -128,6 +148,39 @@ for kind in ("radarr", "sonarr"):
 check("Seerr: both libraries", [l["enabled"] for l in seerr("GET", "/settings/jellyfin/library")] == [True, True])
 found = seerr("GET", "/search?query=night%20of%20the%20living%20dead")
 check("Seerr: search finds movies", found["totalResults"] > 0)
+
+# The dashboard: open shortcuts, closed keys.
+keys = [value for name, value in env.items() if name.endswith("_API_KEY")]
+code, text, _ = ask("/api/status")
+state = json.loads(text)
+check("Dashboard: every app online", all(state["online"].values()), state["online"])
+check("Dashboard: no source yet", state["sources"] == 0, state["sources"])
+public = "".join(ask(path)[1] for path in ("/", "/api/state", "/api/status", "/api/sheet", "/dashboard.js"))
+check("Dashboard: no key without login", keys and not any(key in public for key in keys))
+check("Dashboard: cheat sheet closed", ask("/api/sheet")[0] == 401)
+check("Dashboard: other site refused", ask("/api/state", Host="evil.example")[0] == 403
+      and ask("/api/login", {}, Origin="http://evil.example")[0] == 403)
+code, text, headers = ask("/api/login", {"username": user, "password": password})
+check("Dashboard: login works", code == 200, text)
+cookie = headers.get("Set-Cookie", "").split(";")[0]
+code, text, headers = ask("/api/sheet", Cookie=cookie)
+sheet = json.loads(text)
+check("Dashboard: keys after login",
+      code == 200 and sheet["keys"]["radarr"] == env["RADARR_API_KEY"] and headers["Cache-Control"] == "no-store")
+check("Dashboard: password never shown", password not in text)
+for name in ("radarr", "sonarr", "prowlarr"):
+    api = {"radarr": "v3", "sonarr": "v3", "prowlarr": "v1"}[name]
+    answer = Api(sheet["inside"][name], {"X-Api-Key": sheet["keys"][name]})("GET", f"/api/{api}/system/status")
+    check(f"Dashboard: {name} address and key are right", bool(answer.get("version")))
+check("Dashboard: bazarr key is right", status(f"{sheet['inside']['bazarr']}/api/system/status?apikey={sheet['keys']['bazarr']}") == 200)
+guest = jellyfin("POST", "/Users/New", {"Name": "e2e-guest", "Password": "guest-password"})
+try:
+    code, text, headers = ask("/api/login", {"username": "e2e-guest", "password": "guest-password"})
+    check("Dashboard: not an administrator, refused", code == 403 and not headers.get("Set-Cookie"), text)
+finally:
+    jellyfin("DELETE", f"/Users/{guest['Id']}")
+codes = [ask("/api/login", {"username": user, "password": "wrong-one"})[0] for _ in range(6)]
+check("Dashboard: tries are limited", codes[0] == 401 and codes[-1] == 429, codes)
 
 print("\nall good" if not failures else f"\n{failures} problem(s)")
 sys.exit(1 if failures else 0)

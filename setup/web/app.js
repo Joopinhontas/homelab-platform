@@ -1,37 +1,20 @@
 "use strict";
 
 /* The installation assistant. One question per screen, no dependency.
-   Everything is built with textContent: nothing typed is ever read as HTML. */
+   Needs common.js and map.js. */
 
-const $ = (id) => document.getElementById(id);
 const screen = $("screen");
-let lang = (navigator.language || "en").startsWith("fr") ? "fr" : "en";
-const t = (fr, en) => (lang === "fr" ? spaced(fr) : en);
-/* French typography: no line break before ? : » or after «. */
-const spaced = (text) => text.replace(/ ([?!:;»])/g, "\u00a0$1").replace(/« /g, "«\u00a0");
 
 let info = null; // what the server knows
 let step = 0;
 let drawn = ""; // last installation state shown, to redraw only on change
-let folderChoice = "";
+let audioPicked = false;
+let folders = null; // what the server found in the folders
 const answers = {
-  audio: "", data_dir: "", quality: "", username: "", password: "",
-  vpn: false, vpn_key: "", vpn_country: "",
+  audio: "", folders: "auto", data_dir: "", movies_dir: "", shows_dir: "", downloads_dir: "",
+  quality: "", username: "", password: "",
+  vpn: true, vpn_ack: false, vpn_key: "", vpn_country: "",
 };
-
-function el(tag, attributes = {}, ...children) {
-  const svg = ["svg", "path", "circle"].includes(tag);
-  const node = svg
-    ? document.createElementNS("http://www.w3.org/2000/svg", tag)
-    : document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) {
-    if (name.startsWith("on")) node.addEventListener(name.slice(2), value);
-    else if (value === true) node.setAttribute(name, "");
-    else if (value !== false && value != null) node.setAttribute(name, value);
-  }
-  node.append(...children.flat().filter((child) => child != null && child !== false));
-  return node;
-}
 
 const gigabytes = (kb) => {
   const value = kb / 1048576;
@@ -49,21 +32,6 @@ async function call(path, body) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error("refused"), { data, status: response.status });
   return data;
-}
-
-/* ---- Film leader ---- */
-
-function leader(text, share) {
-  const count = $("count");
-  count.textContent = text;
-  count.classList.toggle("word", String(text).length > 2);
-  const angle = Math.min(share, 0.9999) * 2 * Math.PI;
-  const x = 200 + 283 * Math.sin(angle);
-  const y = 200 - 283 * Math.cos(angle);
-  $("sweep").setAttribute(
-    "d",
-    share <= 0 ? "" : `M200 200V-83A283 283 0 ${angle > Math.PI ? 1 : 0} 1 ${x} ${y}Z`,
-  );
 }
 
 /* ---- Pieces of a screen ---- */
@@ -94,13 +62,18 @@ function field(id, label, hint, input) {
 
 function problem(text, detail) {
   return el("div", { class: "problem", role: "alert" },
-    el("b", {}, t("Attention : ", "Attention: ") + text),
+    el("b", {}, "Attention"),
+    el("p", {}, text),
     detail && el("pre", {}, detail));
 }
 
-function showProblem(text, fieldId) {
+function clearProblem() {
   screen.querySelector(".problem")?.remove();
   screen.querySelectorAll("[aria-invalid]").forEach((node) => node.removeAttribute("aria-invalid"));
+}
+
+function showProblem(text, fieldId) {
+  clearProblem();
   screen.querySelector(".actions").before(problem(text));
   const input = fieldId && $(fieldId);
   if (input) {
@@ -118,6 +91,7 @@ function question(title, lead, content, next, label) {
       event.preventDefault();
       if (go.getAttribute("aria-disabled")) return;
       go.setAttribute("aria-disabled", "true");
+      clearProblem();
       try {
         if ((await next()) !== false) move(1);
       } catch (error) {
@@ -139,6 +113,40 @@ function question(title, lead, content, next, label) {
 const group = (label, ...choices) => el("fieldset", { class: "choices" },
   el("legend", { class: "hidden" }, label), ...choices);
 
+const sentAnswers = () => {
+  const sent = { ...answers, lang };
+  if (info.locked) Object.assign(sent, { folders: "auto", data_dir: "" });
+  return sent;
+};
+
+/* The folders of the automatic layout, drawn as an indented list. */
+function tree(root) {
+  const line = (name, text, ...inside) => el("li", {}, el("code", {}, name), text && el("span", {}, text),
+    inside.length > 0 && el("ul", {}, inside));
+  return el("ul", { class: "tree" },
+    line(root, "",
+      line("media", "",
+        line("movies", t("tes films", "your movies")),
+        line("tv-shows", t("tes séries", "your shows"))),
+      line("torrents", "",
+        line("movies", t("films téléchargés", "downloaded movies")),
+        line("tv-shows", t("séries téléchargées", "downloaded shows")),
+        line("incomplete", t("téléchargements en cours", "unfinished downloads")))));
+}
+
+/* Second run: the apps know their folders, they stay where they are. */
+function currentFolders() {
+  const at = info.locked;
+  return question(
+    t("Tes dossiers ne bougent pas", "Your folders stay in place"),
+    t("Pour les mettre ailleurs, suis le guide « Disque plein » du tableau de bord.",
+      "To move them, follow the \"Disk full\" guide of the dashboard."),
+    el("dl", { class: "summary" },
+      [[t("Films", "Movies"), at.MOVIES_DIR], [t("Séries", "Shows"), at.SHOWS_DIR], [t("Téléchargements", "Downloads"), at.DOWNLOADS_DIR]]
+        .map(([name, path]) => [el("dt", {}, name), el("dd", {}, path)])),
+    async () => { folders = await call("/api/folders", sentAnswers()); });
+}
+
 /* ---- The questions ---- */
 
 const screens = [
@@ -156,7 +164,7 @@ const screens = [
       () => true, t("Commencer", "Start"));
   },
   function audio() {
-    const pick = (value) => { answers.audio = value; };
+    const pick = (value) => { answers.audio = value; audioPicked = true; };
     return question(
       t("Dans quelle langue regardes-tu ?", "Which language do you watch in?"),
       t("Les versions sont choisies d'après cette réponse.", "Releases are picked from this answer."),
@@ -170,34 +178,78 @@ const screens = [
       () => true);
   },
   function folder() {
-    const other = el("input", {
-      type: "text", value: folderChoice === "other" ? answers.data_dir : "",
-      placeholder: "/media/films", autocomplete: "off", spellcheck: "false",
+    if (info.locked) return currentFolders();
+    const most = [...info.disks].sort((a, b) => b.free_kb - a.free_kb);
+    const best = most[0];
+    const input = (name, value) => el("input", {
+      type: "text", value: answers[name] || value, autocomplete: "off", autocapitalize: "none", spellcheck: "false",
+      oninput: (event) => { answers[name] = event.target.value; warned = ""; preview(); },
     });
-    const custom = el("div", { class: "field", hidden: folderChoice !== "other" },
-      el("label", { class: "name", for: "data_dir" }, t("Chemin complet du dossier", "Full path of the folder")), other);
-    other.id = "data_dir";
+    let warned = ""; // the paths whose warning has been read
+    const base = input("data_dir", best.path);
+    const own = (fr, en) => `${best.path}/${lang === "fr" ? fr : en}`;
+    const fields = {
+      movies_dir: input("movies_dir", own("films", "movies")),
+      shows_dir: input("shows_dir", own("series", "shows")),
+      downloads_dir: input("downloads_dir", own("telechargements", "downloads")),
+    };
+    const space = el("p", { class: "hint", id: "data_dir-hint" });
+    const picture = el("div");
+    const preview = () => {
+      const disk = info.disks.find((one) => one.path === base.value.trim());
+      space.textContent = disk
+        ? t(`${gigabytes(disk.free_kb)} libres sur ${gigabytes(disk.total_kb)}.`, `${gigabytes(disk.free_kb)} free of ${gigabytes(disk.total_kb)}.`)
+          + (disk === best && most.length > 1 ? ` ${t("C'est le disque qui a le plus de place.", "This is the disk with the most space.")}` : "")
+        : t("La place libre sera vérifiée à l'étape suivante.", "Free space is checked on the next step.");
+      picture.replaceChildren(tree(base.value.trim() || "/"));
+    };
+    const others = most.filter((disk) => disk !== best);
+    base.id = "data_dir";
+    base.setAttribute("aria-describedby", "data_dir-hint");
+    const auto = el("div", { class: "block", hidden: answers.folders === "manual" },
+      el("label", { class: "name", for: "data_dir" }, t("Emplacement", "Location")), space, base,
+      others.length > 0 && el("p", { class: "hint others" }, t("Autres places trouvées : ", "Other places found: "),
+        others.map((disk) => el("button", {
+          type: "button", class: "chip",
+          onclick: () => { answers.data_dir = base.value = disk.path; preview(); },
+        }, `${disk.path} (${gigabytes(disk.free_kb)})`))),
+      el("p", { class: "name" }, t("Ce qui sera créé", "What will be created")), picture);
+    const manual = el("div", { class: "block", hidden: answers.folders !== "manual" },
+      el("p", { class: "hint" }, t("Donne trois dossiers, existants ou à créer. Tes fichiers ne sont ni déplacés, ni renommés, ni supprimés.",
+        "Give three folders, existing or to create. Your files are not moved, renamed or deleted.")),
+      field("movies_dir", t("Films", "Movies"), "", fields.movies_dir),
+      field("shows_dir", t("Séries", "Shows"), "", fields.shows_dir),
+      field("downloads_dir", t("Téléchargements", "Downloads"), t("Sur le même disque que les films, si possible.", "On the same disk as the movies, if possible."), fields.downloads_dir),
+      el("p", { class: "hint" }, t("Tu as déjà des films ? Après l'installation, le guide « Importer ma bibliothèque » du tableau de bord explique comment les ajouter.",
+        "Already have movies? After the installation, the guide \"Import my library\" of the dashboard shows how to add them.")));
+    preview();
     const pick = (value) => {
-      folderChoice = value;
-      custom.hidden = value !== "other";
-      if (value === "other") other.focus();
+      answers.folders = value;
+      auto.hidden = value === "manual";
+      manual.hidden = value !== "manual";
     };
     return question(
       t("Où ranger les films et les séries ?", "Where should movies and shows go?"),
-      t("Un film pèse 5 à 25 Go. Prends le disque qui a le plus de place.",
-        "A movie takes 5 to 25 GB. Pick the disk with the most space."),
-      [group(t("Dossier", "Folder"),
-        ...info.disks.map((disk) => choice("disk", disk.path, disk.path,
-          t(`${gigabytes(disk.free_kb)} libres sur ${gigabytes(disk.total_kb)}`,
-            `${gigabytes(disk.free_kb)} free of ${gigabytes(disk.total_kb)}`)
-          + (info.again && disk.path === info.saved.data_dir ? t(", dossier actuel", ", current folder") : ""),
-          folderChoice, pick)),
-        choice("disk", "other", t("Un autre dossier", "Another folder"), "", folderChoice, pick)), custom],
+      t("Un film pèse 5 à 25 Go : prends le disque qui a le plus de place.",
+        "A movie takes 5 to 25 GB: pick the disk with the most space."),
+      [group(t("Dossiers", "Folders"),
+        choice("folders", "auto", t("Automatique (recommandé)", "Automatic (recommended)"),
+          t("Tous les dossiers sont créés, rangés et branchés au bon endroit.", "Every folder is created, sorted and connected for you."), answers.folders, pick),
+        choice("folders", "manual", t("Manuel", "Manual"),
+          t("Tu as déjà une bibliothèque, ou tu veux choisir chaque dossier.", "You already have a library, or want to choose every folder."), answers.folders, pick)),
+      auto, manual],
       async () => {
-        const path = folderChoice === "other" ? other.value : folderChoice;
-        const found = await call("/api/folder", { path });
-        answers.data_dir = found.path;
-        answers.free_kb = found.free_kb;
+        answers.data_dir = base.value.trim();
+        for (const [name, node] of Object.entries(fields)) answers[name] = node.value.trim();
+        const typed = JSON.stringify([answers.folders, answers.data_dir, Object.values(fields).map((node) => node.value)]);
+        folders = await call("/api/folders", sentAnswers());
+        if (!folders.hardlinks && warned !== typed) {
+          warned = typed;
+          showProblem(t("Ces dossiers ne peuvent pas partager les mêmes fichiers. Un film terminé sera copié, et prendra deux fois sa place tant que le partage dure. Pour l'éviter, mets les trois sur le même disque, dans un même dossier. Sinon, appuie encore sur Continuer.",
+            "These folders cannot share the same files. A finished movie will be copied, and take twice its space for as long as it is shared. To avoid it, put all three on the same disk, inside one folder. Otherwise, press Continue again."));
+          return false;
+        }
+        return true;
       });
   },
   function quality() {
@@ -214,8 +266,16 @@ const screens = [
       () => true);
   },
   function account() {
-    const name = el("input", { type: "text", value: answers.username, autocomplete: "username", autocapitalize: "none", spellcheck: "false" });
-    const password = el("input", { type: "password", value: answers.password, autocomplete: info.again ? "current-password" : "new-password" });
+    const name = el("input", {
+      type: "text", value: answers.username, autocomplete: "username", autocapitalize: "none", spellcheck: "false",
+      oninput: () => { answers.username = name.value; },
+    });
+    // The owl does not watch while you type a secret. One eye if you show it.
+    const discreet = () => network.lids(password.type === "text" ? "peek" : "shut");
+    const password = el("input", {
+      type: "password", value: answers.password, autocomplete: info.again ? "current-password" : "new-password",
+      oninput: () => { answers.password = password.value; }, onfocus: discreet, onblur: () => network.lids(password.type === "text" ? "peek" : "open"),
+    });
     return question(
       info.again ? t("Ton identifiant et ton mot de passe", "Your username and password") : t("Choisis un identifiant et un mot de passe", "Choose a username and a password"),
       info.again
@@ -225,7 +285,7 @@ const screens = [
       [field("username", t("Identifiant", "Username"), t("Lettres sans accent et chiffres.", "Plain letters and digits."), name),
         field("password", t("Mot de passe", "Password"), t("Au moins 8 caractères, sans accent.", "At least 8 characters, no accent."), password),
         el("label", { class: "reveal" },
-          el("input", { type: "checkbox", onchange: (event) => { password.type = event.target.checked ? "text" : "password"; } }),
+          el("input", { type: "checkbox", onchange: (event) => { password.type = event.target.checked ? "text" : "password"; network.lids(event.target.checked ? "peek" : "open"); } }),
           t("Afficher le mot de passe", "Show the password"))],
       () => {
         answers.username = name.value.trim();
@@ -243,7 +303,10 @@ const screens = [
       });
   },
   function vpn() {
-    const key = el("textarea", { spellcheck: "false", autocomplete: "off" });
+    const key = el("textarea", {
+      spellcheck: "false", autocomplete: "off", oninput: () => { answers.vpn_key = key.value; },
+      onfocus: () => network.lids("shut"), onblur: () => network.lids("open"),
+    });
     key.value = answers.vpn_key;
     const country = el("select", {}, info.countries.map((name) => el("option", { value: name, selected: name === answers.vpn_country }, countryName(name))));
     const known = info.saved.vpn_key_known;
@@ -254,24 +317,42 @@ const screens = [
       field("vpn_key", t("Fichier WireGuard, ou sa ligne PrivateKey", "WireGuard file, or its PrivateKey line"),
         known ? t("Laisse vide pour garder la clé déjà enregistrée.", "Leave empty to keep the key already saved.") : "", key),
       field("vpn_country", t("Pays de sortie", "Exit country"), "", country));
+    const sure = el("input", { type: "checkbox", id: "vpn_ack", checked: answers.vpn_ack, onchange: (event) => { answers.vpn_ack = event.target.checked; } });
+    const without = el("label", { class: "reveal block", hidden: answers.vpn }, sure,
+      t("J'ai compris que mon adresse IP sera visible.", "I understand that my IP address will be visible."));
     const pick = (value) => {
       answers.vpn = value === "yes";
+      drawMap();
       details.hidden = !answers.vpn;
+      without.hidden = answers.vpn;
     };
     return question(
-      t("Protéger les téléchargements avec un VPN ?", "Protect the downloads with a VPN?"),
-      t("Sans VPN, ton adresse Internet est visible par les autres pendant un téléchargement. Il faut un abonnement Proton VPN payant.",
-        "Without a VPN, others can see your internet address during a download. It needs a paid Proton VPN plan."),
-      [group("VPN",
-        choice("vpn", "yes", t("Oui, avec Proton VPN", "Yes, with Proton VPN"),
-          t("Si le VPN se coupe, les téléchargements s'arrêtent aussi.", "If the VPN drops, the downloads stop too."), answers.vpn ? "yes" : "no", pick),
+      t("Protège tes téléchargements avec un VPN", "Protect your downloads with a VPN"),
+      "",
+      [el("div", { class: "notice" },
+        el("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" },
+          el("path", { d: "M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6z", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linejoin": "round" }),
+          el("path", { d: "M12 7.5v5.5M12 16v.6", fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linecap": "round" })),
+        el("div", {},
+          el("b", {}, t("Très important : ne télécharge pas sans VPN.", "Very important: do not download without a VPN.")),
+          el("p", {}, t("Sans lui, ton adresse Internet est visible par tous ceux qui partagent le même fichier. Le développeur de ce projet utilise lui-même Proton VPN.",
+            "Without it, your internet address is visible to everyone who shares the same file. The developer of this project uses Proton VPN too.")),
+          el("p", { class: "hint" }, t("Un VPN protège ta vie privée, il ne change pas ce qui est légal ou non.",
+            "A VPN protects your privacy, it does not change what is legal or not.")))),
+      group("VPN",
+        choice("vpn", "yes", t("Oui, avec Proton VPN (recommandé)", "Yes, with Proton VPN (recommended)"),
+          t("Il faut un abonnement payant. Si le VPN se coupe, les téléchargements s'arrêtent aussi.", "It needs a paid plan. If the VPN drops, the downloads stop too."), answers.vpn ? "yes" : "no", pick),
         choice("vpn", "no", t("Non, ou plus tard", "No, or later"),
-          t("Relance l'installation quand tu veux pour l'ajouter.", "Run the installation again at any time to add it."), answers.vpn ? "yes" : "no", pick)), details],
+          t("Relance l'installation quand tu veux pour l'ajouter.", "Run the installation again at any time to add it."), answers.vpn ? "yes" : "no", pick)), details, without],
       () => {
         answers.vpn_key = key.value;
         answers.vpn_country = country.value;
         if (answers.vpn && !key.value.trim() && !known) {
           showProblem(t("Colle le contenu du fichier WireGuard.", "Paste the content of the WireGuard file."), "vpn_key");
+          return false;
+        }
+        if (!answers.vpn && !answers.vpn_ack) {
+          showProblem(t("Coche la case pour continuer sans VPN.", "Tick the box to go on without a VPN."), "vpn_ack");
           return false;
         }
         return true;
@@ -284,15 +365,18 @@ const screens = [
       t("Rien n'est encore installé. Tu peux revenir en arrière.", "Nothing is installed yet. You can still go back."),
       el("dl", { class: "summary" },
         line(t("Langue", "Language"), answers.audio === "french" ? t("Français d'abord", "French first") : t("Version originale", "Original language")),
-        line(t("Dossier", "Folder"), answers.data_dir + (answers.free_kb ? ` (${gigabytes(answers.free_kb)} ${t("libres", "free")})` : "")),
+        folders && line(t("Films", "Movies"), folders.layout.MOVIES_DIR),
+        folders && line(t("Séries", "Shows"), folders.layout.SHOWS_DIR),
+        folders && line(t("Téléchargements", "Downloads"), folders.layout.DOWNLOADS_DIR),
+        folders && line(t("Place libre", "Free space"), gigabytes(folders.free_kb)
+          + (folders.hardlinks ? "" : t(", films copiés et non partagés", ", movies copied and not shared"))),
         line(t("Qualité", "Quality"), answers.quality === "4k" ? "4K" : "1080p"),
         line(t("Identifiant", "Username"), answers.username),
-        line("VPN", answers.vpn ? `Proton VPN, ${countryName(answers.vpn_country)}` : t("Non", "No")),
+        line("VPN", answers.vpn ? `Proton VPN, ${countryName(answers.vpn_country)}` : t("Non, adresse IP visible", "No, IP address visible")),
         info.gpu ? line(t("Puce graphique", "Graphics chip"), t("Détectée, utilisée pour la vidéo", "Found, used for video")) : [],
         info.moved_ports.length ? line("Ports", t("Changés, car déjà pris : ", "Changed, already in use: ") + info.moved_ports.join(", ")) : []),
       async () => {
-        const { free_kb: _, ...sent } = answers;
-        await call("/api/install", { ...sent, lang });
+        await call("/api/install", sentAnswers());
         await refresh();
         return false;
       },
@@ -306,14 +390,47 @@ const countryNames = {
 };
 function countryName(name) { return lang === "fr" ? countryNames[name] || name : name; }
 
+/* ---- The map ---- */
+
+/* The apps that each question sets up: the map points at them. */
+const CONCERNED = {
+  audio: ["radarr", "sonarr", "bazarr"], folder: ["qbittorrent", "radarr", "sonarr", "jellyfin"],
+  quality: ["recyclarr"], account: ["seerr", "jellyfin", "radarr", "sonarr", "prowlarr", "bazarr", "qbittorrent"],
+  vpn: ["gluetun", "qbittorrent"],
+};
+/* Apps without a step of their own. */
+const PART_OF = { flaresolverr: "prowlarr", unpackerr: "up", gluetun: "up" };
+
+function drawMap() {
+  const status = Object.fromEntries(info.steps.map((item) => [item.id, item.status]));
+  const asking = info.phase === "questions";
+  const states = {};
+  for (const id of Object.keys(NODES)) {
+    const own = status[PART_OF[id] || id];
+    states[id] = asking ? "waiting"
+      : info.phase === "done" || own === "done" ? "on"
+      : own === "running" || own === "failed" ? own
+      : (info.pulled || []).includes(id) || status.pull === "done" ? "ready" : "waiting";
+  }
+  if (!answers.vpn) delete states.gluetun;
+  network.set(states, (link) => !asking && (info.phase === "done" || status[link.step] === "done"));
+  network.point(asking ? CONCERNED[screens[step].name] : []);
+  const busy = Object.keys(NODES).find((id) => states[id] === "running" || states[id] === "failed");
+  network.watch(asking ? null : busy || null);
+}
+
+function drawProgress() {
+  const done = info.steps.filter((item) => item.status === "done").length;
+  const [now, all] = info.phase === "questions" ? [step + 1, screens.length] : [done, info.steps.length];
+  const text = info.phase === "questions" ? t(`Étape ${now} sur ${all}`, `Step ${now} of ${all}`)
+    : info.phase === "done" ? "" : t(`${now} sur ${all} faites`, `${now} of ${all} done`);
+  $("progress").replaceChildren(...(text ? [
+    el("span", { class: "marks", "aria-hidden": "true" }, Array.from({ length: all }, (_, i) => el("i", { class: i < now ? "past" : "" }))),
+    text] : []));
+}
+
 /* ---- Installation and end ---- */
 
-const marks = {
-  waiting: () => el("circle", { cx: 10, cy: 10, r: 7, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }),
-  running: () => el("path", { d: "M10 3a7 7 0 1 1-7 7", fill: "none", stroke: "currentColor", "stroke-width": 3, "stroke-linecap": "round" }),
-  done: () => el("path", { d: "M3 10.5l5 5L17 5", fill: "none", stroke: "currentColor", "stroke-width": 3, "stroke-linecap": "round", "stroke-linejoin": "round" }),
-  failed: () => el("path", { d: "M4 4l12 12M16 4L4 16", fill: "none", stroke: "currentColor", "stroke-width": 3, "stroke-linecap": "round" }),
-};
 const words = {
   waiting: () => t("en attente", "waiting"),
   running: () => t("en cours", "in progress"),
@@ -334,9 +451,8 @@ function installing() {
       el("button", {
         class: "go", type: "button",
         onclick: async () => {
-          const { free_kb: _, ...sent } = answers;
           try {
-            await call("/api/install", { ...sent, lang });
+            await call("/api/install", sentAnswers());
             await refresh();
           } catch {
             // The page was reloaded: the password is no longer here.
@@ -347,48 +463,36 @@ function installing() {
         },
       }, t("Réessayer", "Try again"))),
     el("ol", { class: "steps" }, info.steps.map((item) => el("li", { class: item.status },
-      el("svg", { viewBox: "0 0 20 20", "aria-hidden": "true" }, marks[item.status]()),
+      mark(item.status),
       el("span", {}, t(item.fr, item.en)),
       el("span", { class: "state" }, (item.note && item.note[lang]) || words[item.status]())))),
   ];
 }
 
 function finished() {
-  const here = ["127.0.0.1", "localhost"].includes(location.hostname) ? "localhost" : location.hostname;
-  const link = (app) => `http://${here}:${info.ports[app]}`;
-  const lan = (app) => info.lan_ip && `http://${info.lan_ip}:${info.ports[app]}`;
-  const door = (app, title, text) => el("div", { class: "door" },
-    el("a", { href: link(app), target: "_blank", rel: "noopener" }, title),
-    el("p", {}, text));
+  const here = location.hostname === "127.0.0.1" ? "localhost" : location.hostname;
+  const address = `http://${here}:${info.ports.dashboard}`;
+  const away = info.lan_ip && info.lan_ip !== here && `http://${info.lan_ip}:${info.ports.dashboard}`;
   return [
     ...heading(t("C'est prêt", "It is ready"),
-      t("Il reste une chose à faire, et toi seul peux la faire.", "One thing is left, and only you can do it.")),
-    el("section", { class: "door last block" },
-      el("h2", {}, t("Dernière étape : ajouter tes sources", "Last step: add your sources")),
-      el("p", {}, t("Sans source, la recherche ne trouve rien.", "Without a source, searching finds nothing.")),
-      el("ol", {},
-        el("li", {}, t("Ouvre ", "Open "), el("a", { href: link("prowlarr"), target: "_blank", rel: "noopener" }, "Prowlarr"),
-          t(" et connecte-toi.", " and sign in.")),
-        el("li", {}, t("Indexers, puis Add Indexer : choisis des sites auxquels tu as le droit d'accéder.",
-          "Indexers, then Add Indexer: pick sites you are allowed to use.")),
-        el("li", {}, t("Si un site affiche une page Cloudflare, ajoute-lui l'étiquette flaresolverr.",
-          "If a site shows a Cloudflare page, give it the flaresolverr tag.")))),
-    el("div", { class: "doors" },
-      door("seerr", t("Demander un film ou une série", "Request a movie or a show"),
-        t("Seerr, avec le même identifiant et le même mot de passe.", "Seerr, with the same username and password.")),
-      door("jellyfin", t("Regarder", "Watch"),
-        lan("jellyfin")
-          ? t(`Jellyfin. Sur la télé ou le téléphone, installe l'application Jellyfin et donne l'adresse ${lan("jellyfin")}`,
-            `Jellyfin. On your TV or phone, install the Jellyfin app and enter ${lan("jellyfin")}`)
-          : "Jellyfin.")),
-    el("details", {},
-      el("summary", {}, t("Les autres applications", "The other apps")),
-      el("ul", {}, [["radarr", t("Radarr, les films", "Radarr, movies")], ["sonarr", t("Sonarr, les séries", "Sonarr, shows")],
-        ["bazarr", t("Bazarr, les sous-titres", "Bazarr, subtitles")], ["qbittorrent", t("qBittorrent, les téléchargements", "qBittorrent, downloads")]]
-        .map(([app, text]) => el("li", {}, el("a", { href: link(app), target: "_blank", rel: "noopener" }, text))))),
-    el("p", { class: "lead" }, t("Même identifiant et même mot de passe partout. L'assistant s'est arrêté : garde cette page ouverte ou ajoute ces adresses à tes favoris.",
-      "Same username and password everywhere. The assistant has stopped: keep this page open, or bookmark these addresses.")),
+      t("Tout part maintenant de ton tableau de bord : tes applications, un aide-mémoire et les guides.",
+        "Everything now starts from your dashboard: your apps, a cheat sheet and the guides.")),
+    el("div", { class: "actions" }, el("a", { class: "go", href: address }, t("Ouvrir mon tableau de bord", "Open my dashboard"))),
+    el("dl", { class: "summary" },
+      el("dt", {}, t("Garde en favori", "Bookmark this")), el("dd", {}, address),
+      away && [el("dt", {}, t("Depuis un autre appareil", "From another device")), el("dd", {}, away)]),
+    el("p", { class: "lead" }, t("Il te reste une chose à faire : ajouter tes sources. Le tableau de bord t'y emmène.",
+      "One thing is left to do: add your sources. The dashboard takes you there.")),
+    el("p", { class: "lead" }, t("Même identifiant et même mot de passe partout. Cet assistant s'est arrêté.",
+      "Same username and password everywhere. This assistant has stopped.")),
   ];
+}
+
+/* The end of the installation opens the dashboard, unless you are busy here. */
+function openDashboard() {
+  const link = screen.querySelector("a.go");
+  const wait = setTimeout(() => link?.click(), 6000);
+  for (const event of ["pointerdown", "keydown"]) addEventListener(event, () => clearTimeout(wait), { once: true });
 }
 
 /* ---- Moving around ---- */
@@ -402,23 +506,17 @@ function draw(quiet = false) {
   document.documentElement.lang = lang;
   document.title = t("Médiathèque : installation", "Media stack: installation");
   document.querySelectorAll("[data-lang]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.lang === lang)));
-  let content;
-  if (info.phase === "done") {
-    content = finished();
-    leader(t("Prêt", "Ready"), 0);
-  } else if (info.phase === "questions") {
-    content = screens[step]();
-    leader(screens.length - step, step / screens.length);
-  } else {
-    content = installing();
-    const done = info.steps.filter((item) => item.status === "done").length;
-    leader(info.steps.length - done, done / info.steps.length);
-  }
+  const content = info.phase === "done" ? finished() : info.phase === "questions" ? screens[step]() : installing();
+  $("stage").className = `stage ${info.phase}${info.phase === "questions" && step === 0 ? " welcome" : ""}`;
+  drawProgress();
+  drawMap();
+  network.lids("open");
   screen.classList.toggle("enter", !quiet);
-  screen.replaceChildren(...content.flat().filter(Boolean));
+  screen.replaceChildren(...content.flat(Infinity).filter(Boolean));
   if (!quiet) {
     screen.focus({ preventScroll: true });
     window.scrollTo(0, 0);
+    network.blink();
   }
 }
 
@@ -443,6 +541,8 @@ async function refresh() {
   if (info.phase === "done") {
     answers.password = answers.vpn_key = "";
     call("/api/seen", {}).catch(() => {});
+    network.celebrate();
+    openDashboard();
   }
 }
 
@@ -454,6 +554,7 @@ function lost() {
 
 document.querySelectorAll("[data-lang]").forEach((button) => button.addEventListener("click", () => {
   lang = button.dataset.lang;
+  if (!audioPicked && !info.saved.audio) answers.audio = lang === "fr" ? "french" : "original";
   draw(true);
 }));
 
@@ -464,9 +565,11 @@ document.querySelectorAll("[data-lang]").forEach((button) => button.addEventList
   answers.audio = saved.audio || (lang === "fr" ? "french" : "original");
   answers.quality = saved.quality || "1080p";
   answers.username = saved.username;
-  answers.vpn = saved.vpn;
+  answers.folders = ["manual", "separate"].includes(saved.folders) ? "manual" : "auto";
+  answers.data_dir = answers.folders === "auto" ? saved.data_dir : "";
+  if (answers.folders === "manual") for (const name of ["movies_dir", "shows_dir", "downloads_dir"]) answers[name] = saved[name];
+  answers.vpn = saved.vpn || !info.again;
   answers.vpn_country = saved.vpn_country || info.countries[0];
-  folderChoice = info.disks[0]?.path || "other";
   draw();
   setInterval(() => { if (info.phase === "installing") refresh(); }, 1000);
 })();

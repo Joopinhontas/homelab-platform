@@ -15,9 +15,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from folders import torrent_folders
+
 PROFILES = {"1080p": "HD 1080p", "4k": "Ultra HD 4K"}
-MOVIES = "/data/media/movies"
-SHOWS = "/data/media/tv"
 
 # Release names that carry French audio, and French subtitles only.
 FRENCH_AUDIO = (
@@ -125,17 +125,21 @@ def qbittorrent_hash(password, salt=None):
     )
 
 
-def qbittorrent_conf(username, password, port, torrent_port):
+def qbittorrent_conf(username, password, port, torrent_port, layout):
     """First settings file of qBittorrent, written before it ever starts.
 
     Without it, qBittorrent invents a temporary password that you would have
     to look up in its logs.
     """
+    downloads = layout["DOWNLOADS_PATH"]
+    incomplete = torrent_folders(layout["SETUP_FOLDERS"], downloads)["incomplete"]
     return f"""[AutoRun]
 enabled=false
 
 [BitTorrent]
-Session\\DefaultSavePath=/data/torrents
+Session\\DefaultSavePath={downloads}
+Session\\TempPath={incomplete or downloads + "/incomplete"}
+Session\\TempPathEnabled={"true" if incomplete else "false"}
 Session\\DisableAutoTMMByDefault=false
 Session\\Port={torrent_port}
 Session\\QueueingSystemEnabled=true
@@ -184,6 +188,11 @@ class Stack:
         self.audio = answers["audio"]
         self.lang = answers["lang"]
         self.profile = PROFILES[answers["quality"]]
+        layout = answers["layout"]
+        self.movies, self.shows = layout["MOVIES_PATH"], layout["SHOWS_PATH"]
+        self.downloads = layout["DOWNLOADS_PATH"]
+        self.torrents = torrent_folders(layout["SETUP_FOLDERS"], self.downloads)
+        self.movable = False
         self.keys, self.ports, self.lan_ip = keys, ports, lan_ip
         self.host = host
         self.radarr = self._arr("radarr", 7878, "v3")
@@ -224,17 +233,27 @@ class Stack:
                 "qBittorrent already existed with another password. Go back and enter the"
                 " username and password of the first installation.",
             )
+        existing = api("GET", "/api/v2/torrents/categories") or {}
         for category in ("radarr", "sonarr"):
-            existing = api("GET", "/api/v2/torrents/categories") or {}
+            path = self.torrents[category]
             if category not in existing:
-                api(
-                    "POST",
-                    "/api/v2/torrents/createCategory",
-                    form={
-                        "category": category,
-                        "savePath": f"/data/torrents/{category}",
-                    },
-                )
+                action = "createCategory"
+            elif self.movable and existing[category].get("savePath") != path:
+                action = "editCategory"
+            else:
+                continue
+            api(
+                "POST",
+                f"/api/v2/torrents/{action}",
+                form={"category": category, "savePath": path},
+            )
+        if self.torrents["incomplete"]:
+            wanted = {
+                "save_path": self.downloads,
+                "temp_path": self.torrents["incomplete"],
+                "temp_path_enabled": True,
+            }
+            api("POST", "/api/v2/app/setPreferences", form={"json": json.dumps(wanted)})
 
     # ---- Radarr and Sonarr ----
 
@@ -301,7 +320,7 @@ class Stack:
             copyUsingHardlinks=True, importExtraFiles=True, extraFileExtensions="srt"
         )
         api("PUT", f"/config/mediamanagement/{media['id']}", media)
-        if root not in [folder["path"] for folder in api("GET", "/rootfolder")]:
+        if root not in [folder["path"].rstrip("/") for folder in api("GET", "/rootfolder")]:
             try:
                 api("POST", "/rootfolder", {"path": root})
             except ApiError as error:
@@ -310,6 +329,11 @@ class Stack:
                     f"{name} cannot write to the media folder.",
                     str(error),
                 ) from None
+        if self.movable:
+            # Folders picked before a first try that failed.
+            for folder in api("GET", "/rootfolder"):
+                if folder["path"].rstrip("/") != root:
+                    api("DELETE", f"/rootfolder/{folder['id']}")
         client = self._schema(api, "/downloadclient", "QBittorrent")
         client.update(name="qBittorrent", enable=True)
         set_fields(
@@ -327,11 +351,11 @@ class Stack:
 
     def setup_radarr(self):
         self._setup_arr(
-            self.radarr, "Radarr", MOVIES, "movieCategory", "renameMovies"
+            self.radarr, "Radarr", self.movies, "movieCategory", "renameMovies"
         )
 
     def setup_sonarr(self):
-        self._setup_arr(self.sonarr, "Sonarr", SHOWS, "tvCategory", "renameEpisodes")
+        self._setup_arr(self.sonarr, "Sonarr", self.shows, "tvCategory", "renameEpisodes")
 
     def setup_language(self):
         """Language preference, once Recyclarr has created the profiles."""
@@ -509,14 +533,17 @@ class Stack:
             api("POST", "/Startup/Complete")
         user = self._jellyfin_login()
         names = ("Films", "Séries") if self.lang == "fr" else ("Movies", "Shows")
-        used = {
-            path
-            for folder in api("GET", "/Library/VirtualFolders")
-            for path in folder.get("Locations", [])
-        }
+        used = set()
+        for folder in api("GET", "/Library/VirtualFolders"):
+            places = folder.get("Locations", [])
+            if self.movable and not {self.movies, self.shows} & set(places):
+                query = urllib.parse.urlencode({"name": folder["Name"]})
+                api("DELETE", f"/Library/VirtualFolders?{query}")
+                continue
+            used.update(places)
         for name, kind, path in (
-            (names[0], "movies", MOVIES),
-            (names[1], "tvshows", SHOWS),
+            (names[0], "movies", self.movies),
+            (names[1], "tvshows", self.shows),
         ):
             if path in used:
                 continue
@@ -658,8 +685,8 @@ class Stack:
                 api("POST", "/settings/jellyfin", jellyfin)
         for library in api("POST", "/settings/jellyfin/library/sync"):
             api("PUT", f"/settings/jellyfin/library/{library['id']}", {"enabled": True})
-        self._seerr_app(api, "radarr", self.radarr, 7878, MOVIES)
-        self._seerr_app(api, "sonarr", self.sonarr, 8989, SHOWS)
+        self._seerr_app(api, "radarr", self.radarr, 7878, self.movies)
+        self._seerr_app(api, "sonarr", self.sonarr, 8989, self.shows)
         main = api("GET", "/settings/main")
         main["locale"] = "fr" if self.lang == "fr" else "en"
         api("POST", "/settings/main", {"locale": main["locale"]})
@@ -763,4 +790,6 @@ class Stack:
             return all(lib["enabled"] for lib in api("GET", "/settings/jellyfin/library"))
 
         test("Seerr > Jellyfin, Radarr, Sonarr", seerr)
+        dashboard = Api(self.host("http://dashboard:8000"), {"Host": "localhost"})
+        test("Dashboard", lambda: bool(dashboard.wait("/api/state", "Dashboard", 30)))
         return broken

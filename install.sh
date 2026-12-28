@@ -15,7 +15,7 @@ RUN="$ROOT/.setup"
 ASSISTANT="arr-setup"
 IMAGE="python:3-alpine"
 NETWORK="arr-stack_default"
-SERVICES="seerr jellyfin prowlarr radarr sonarr bazarr qbittorrent torrent"
+SERVICES="dashboard seerr jellyfin prowlarr radarr sonarr bazarr qbittorrent torrent"
 
 UI_LANG=""
 MODE="web"
@@ -28,6 +28,7 @@ BEAT_PID=""
 # The settings live in .env. A variable of the same name set in this terminal
 # would silently win over it, so forget them.
 unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES DATA_DIR PUID PGID TZ
+unset MOVIES_DIR SHOWS_DIR DOWNLOADS_DIR MOVIES_PATH SHOWS_PATH DOWNLOADS_PATH LAN_IP PROJECT_DIR
 
 # ---- Words ----
 
@@ -55,12 +56,17 @@ Usage: ./install.sh [options]
 
 Variables read by --yes:
   ARR_USERNAME, ARR_PASSWORD   login used for every app (required)
-  ARR_DATA_DIR                 media folder              (default: ./data)
+  ARR_DATA_DIR                 one folder for everything (default: ./data)
+  ARR_MOVIES_DIR, ARR_SHOWS_DIR, ARR_DOWNLOADS_DIR
+                               your own three folders instead
   ARR_AUDIO                    original or french        (default: original)
   ARR_QUALITY                  1080p or 4k               (default: 1080p)
   ARR_VPN_KEY                  ProtonVPN WireGuard key   (default: no VPN)
   ARR_VPN_COUNTRY              for example Switzerland
   ARR_VPN                      no: turn an existing VPN off
+
+A VPN is strongly advised. Without ARR_VPN_KEY, your internet address is
+visible to everyone who shares the same file.
 
 Other variables:
   SETUP_PORT                   port of the installation page (default: 8899)
@@ -177,7 +183,7 @@ default_port() {
   case "$1" in
     seerr) echo 5055 ;; jellyfin) echo 8096 ;; prowlarr) echo 9696 ;;
     radarr) echo 7878 ;; sonarr) echo 8989 ;; bazarr) echo 6767 ;;
-    qbittorrent) echo 8080 ;; torrent) echo 6881 ;;
+    qbittorrent) echo 8080 ;; torrent) echo 6881 ;; dashboard) echo 8090 ;;
   esac
 }
 
@@ -193,7 +199,8 @@ choose_ports() {
     kept="$(saved "$upper")"
     [ -n "$port" ] || port="$kept"
     [ -n "$port" ] || port="$(default_port "$name")"
-    if [ -z "$running" ]; then
+    # A port of our own running apps is busy, and that is fine.
+    if [ -z "$running" ] || [ -z "$kept" ]; then
       while port_busy "$port"; do
         port=$((port + 10000))
         [ "$port" -le 65535 ] || die "Aucun port libre pour $name." "No free port for $name."
@@ -205,10 +212,20 @@ choose_ports() {
   printf "MOVED_PORTS='%s'\n" "${moved# }"
 }
 
-list_disks() { # path, free and total space (KB), biggest free space first
-  local user_data="$ROOT/data" mount free total
-  [ -n "$(saved DATA_DIR)" ] && user_data="$(absolute "$(saved DATA_DIR)")"
-  printf '%s\t%s\n' "$user_data" "$(space_of "$user_data")"
+locked_dir() { # folder of an installation that already works: it does not move
+  if grep -qs '"initialized": *true' "$ROOT/config/seerr/settings.json"; then
+    local data
+    data="$(saved DATA_DIR)"
+    absolute "${data:-./data}"
+  elif [ -f "$ROOT/config/radarr/radarr.db" ] && [ -z "$(saved DATA_DIR)" ]; then
+    # Set up by hand with an older version of this project.
+    absolute ./data
+  fi
+}
+
+list_disks() { # path, free and total space (KB), one line per usable disk
+  local mount free total
+  printf '%s\t%s\n' "$ROOT/data" "$(space_of "$ROOT/data")"
   df_table | awk -F '\t' '$1 ~ /^\// { print $4 "\t" $2 "\t" $3 }' |
     sort -t "$(printf '\t')" -k2,2 -rn |
     while IFS="$(printf '\t')" read -r mount free total; do
@@ -229,7 +246,8 @@ existing_parent() {
 }
 
 df_table() { # device, free KB, total KB, mount point. Names may hold spaces.
-  df -Pk "$@" 2>/dev/null | awk 'NR > 1 {
+  # df complains about the mounts of other accounts, and still lists the rest.
+  { df -Pk "$@" 2>/dev/null || true; } | awk 'NR > 1 {
     for (p = 2; p <= NF && $p !~ /^[0-9]+%$/; p++) ;
     if (p > NF) next
     mount = $(p + 1)
@@ -242,23 +260,99 @@ space_of() { df_table "$(existing_parent "$1")" | cut -f 2,3 | head -n 1; }
 
 # ---- Things the assistant may ask for (and nothing else) ----
 
-do_folder() {
-  local parent
-  parent="$(existing_parent "$1")"
-  [ -d "$parent" ] && [ -w "$parent" ] || return 1
-  space_of "$1"
+apps_can_write() { # with the account of the apps, from a container, like them
+  $DOCKER run --rm --network none --user "$OWNER" -v "$1:/target" "$IMAGE" test -w /target
+}
+
+can_link() { # do both folders accept two names for one file? (hardlink)
+  local probe
+  probe="$(mktemp "$1/.arr-link.XXXXXX" 2>/dev/null)" || return 1
+  if ln "$probe" "$2/${probe##*/}.2" 2>/dev/null; then
+    rm -f "$probe" "$2/${probe##*/}.2"
+    return 0
+  fi
+  rm -f "$probe"
+  return 1
+}
+
+# One path per line. Says what is there, without creating anything:
+#   ok|closed|file, real path, free KB, total KB, already holds files (yes|no)
+do_folders() {
+  local path parent real state filled links=yes places=""
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    parent="$(existing_parent "$path")"
+    if [ ! -d "$parent" ]; then
+      printf 'file\t%s\t0\t0\tno\n' "$path"
+      links=no
+      continue
+    fi
+    real="$(cd "$parent" 2>/dev/null && pwd -P)" || real=""
+    state=ok
+    if [ -z "$real" ] || ! apps_can_write "$real" >&2; then
+      state=closed
+      real="$parent"
+      links=no
+    fi
+    filled=no
+    if [ -d "$path" ] && [ -n "$(ls -A "$path" 2>/dev/null)" ]; then filled=yes; fi
+    printf '%s\t%s\t%s\t%s\n' "$state" "${real%/}${path#"${parent%/}"}" "$(space_of "$real")" "$filled"
+    places="$places$real
+"
+  done <<<"$1"
+  # The last folder is the one that receives the downloads.
+  if [ "$links" = yes ]; then
+    parent="$(printf '%s' "$places" | tail -n 1)"
+    while IFS= read -r path; do
+      [ -z "$path" ] || can_link "$parent" "$path" || links=no
+    done <<<"$places"
+  fi
+  printf 'links\t%s\n' "$links"
+  path="$(printf '%s\n' "$1" | head -n 1)"
+  if [ -d "$path/media/tv" ] && [ ! -d "$path/media/tv-shows" ]; then printf 'old\n'; fi
+}
+
+make_folder() { # creates what is missing. A folder that exists is left as it is.
+  [ ! -d "$1" ] || return 0
+  make_folder "$(dirname "$1")"
+  mkdir "$1"
+  if [ "$(id -u)" = 0 ]; then chown "$OWNER" "$1"; fi
 }
 
 do_files() {
-  local data app
+  local data movies shows downloads kind app folder
   if [ -f "$ROOT/.env" ]; then cp -p "$ROOT/.env" "$ROOT/.env.previous"; fi
   install -m 600 "$RUN/env.new" "$ROOT/.env"
   rm -f "$RUN/env.new"
-  data="$(absolute "$(saved DATA_DIR)")"
-  mkdir -p "$data/torrents/radarr" "$data/torrents/sonarr" "$data/media/movies" "$data/media/tv"
-  # Jellyfin ignores a library whose folder is empty: without these two files,
-  # the very first movie would show up hours later.
-  touch "$data/media/movies/.keep" "$data/media/tv/.keep"
+  kind="$(saved SETUP_FOLDERS)"
+  data="$(saved DATA_DIR)"
+  movies="$(saved MOVIES_DIR)"
+  shows="$(saved SHOWS_DIR)"
+  downloads="$(saved DOWNLOADS_DIR)"
+  make_folder "$movies"
+  make_folder "$shows"
+  if [ "$kind" = legacy ]; then
+    make_folder "$downloads/radarr"
+    make_folder "$downloads/sonarr"
+  else
+    make_folder "$downloads/movies"
+    make_folder "$downloads/tv-shows"
+    make_folder "$downloads/incomplete"
+  fi
+  if [ "$kind" = separate ]; then
+    # Where the three folders appear for the apps. Always empty here.
+    make_folder "$data/media/movies"
+    make_folder "$data/media/tv-shows"
+    make_folder "$data/torrents"
+  fi
+  # Jellyfin ignores a library whose folder is empty: without this file, the
+  # very first movie would show up hours later.
+  for folder in "$movies" "$shows"; do
+    if [ -z "$(ls -A "$folder")" ]; then
+      touch "$folder/.keep"
+      if [ "$(id -u)" = 0 ]; then chown "$OWNER" "$folder/.keep"; fi
+    fi
+  done
   for app in qbittorrent/qBittorrent prowlarr radarr sonarr bazarr/config jellyfin seerr recyclarr; do
     mkdir -p "$ROOT/config/$app"
   done
@@ -270,9 +364,8 @@ do_files() {
   fi
   rm -f "$RUN/qBittorrent.conf" "$RUN/bazarr.yaml"
   if [ "$(id -u)" = 0 ]; then
-    # Started with sudo: give the folders back to the right account.
-    chown "$OWNER" "$ROOT/.env" "$data" "$data/torrents" "$data/media" \
-      "$data/torrents/radarr" "$data/torrents/sonarr" "$data/media/movies" "$data/media/tv"
+    # Started with sudo: give our own files back to the right account.
+    chown "$OWNER" "$ROOT/.env"
     chown -R "$OWNER" "$ROOT/config"
   fi
 }
@@ -325,7 +418,7 @@ serve_request() {
   argument="$(cat "$RUN/argument" 2>/dev/null || true)"
   rm -f "$RUN/request" "$RUN/argument"
   case "$word" in
-    folder | files | pull | up | recyclarr | vainfo) ;;
+    folders | files | pull | up | recyclarr | vainfo) ;;
     *) return 0 ;;
   esac
   # In a subshell of its own, so that the first command that fails stops it.
@@ -348,7 +441,11 @@ hand_over() { # files written by root must stay readable by the assistant
 # ---- The assistant ----
 
 cleanup() {
-  [ -n "$BEAT_PID" ] && kill "$BEAT_PID" 2>/dev/null
+  trap '' INT TERM HUP # a second Ctrl+C must not leave files behind
+  if [ -n "$BEAT_PID" ]; then
+    kill "$BEAT_PID" 2>/dev/null || true
+    wait "$BEAT_PID" 2>/dev/null || true
+  fi
   $DOCKER rm -f "$ASSISTANT" >/dev/null 2>&1 || true
   clear_run
 }
@@ -362,7 +459,8 @@ clear_run() { # only the files of .setup, never a folder below it
 random_token() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40 || true; }
 
 prepare_run() {
-  local gpu=0 hosts bind=127.0.0.1
+  local gpu=0 hosts bind=127.0.0.1 locked
+  locked="$(locked_dir)"
   clear_run
   (umask 077 && mkdir "$RUN")
   LINK_TOKEN="$(random_token)"
@@ -380,7 +478,8 @@ prepare_run() {
     {
       printf "PUID='%s'\nPGID='%s'\n" "${OWNER%%:*}" "${OWNER##*:}"
       printf "TZ='%s'\nLAN_IP='%s'\nGPU='%s'\n" "$(time_zone)" "$LAN_IP" "$gpu"
-      printf "WEB_HOSTS='%s'\n" "$hosts"
+      printf "WEB_HOSTS='%s'\nHOME='%s'\nROOT='%s'\n" "$hosts" "${HOME:-}" "$ROOT"
+      if [ -n "$locked" ]; then printf "FOLDERS_LOCKED='1'\nLOCKED_DIR='%s'\n" "$locked"; fi
       if [ -f "$ROOT/config/bazarr/config/config.yaml" ]; then
         printf "BAZARR_KEY='%s'\n" "$(sed -n '/^auth:/,/^[a-z]*:$/s/^ *apikey: *//p' "$ROOT/config/bazarr/config/config.yaml" | tr -d "'\"" | head -n 1)"
       fi
@@ -448,11 +547,67 @@ ask() { # ask VARIABLE "question" "default"
   printf -v "$1" '%s' "${answer:-$3}"
 }
 
+vpn_warning() {
+  printf '\n'
+  say "IMPORTANT : protège-toi derrière un VPN.
+Sans VPN, ton adresse Internet est visible par tous ceux qui partagent le même
+fichier. Le développeur de ce projet utilise lui-même Proton VPN.
+Un VPN protège ta vie privée, il ne change pas ce qui est légal ou non." \
+    "IMPORTANT: protect yourself behind a VPN.
+Without a VPN, your internet address is visible to everyone who shares the same
+file. The developer of this project uses Proton VPN too.
+A VPN protects your privacy, it does not change what is legal or not."
+  printf '\n'
+}
+
+folder_answers() {
+  local best way=1
+  if [ -n "$(locked_dir)" ]; then
+    A_DIR="${ARR_DATA_DIR:-}"
+    return
+  fi
+  if [ -n "${ARR_MOVIES_DIR:-}${ARR_SHOWS_DIR:-}${ARR_DOWNLOADS_DIR:-}" ]; then
+    A_FOLDERS=manual
+    A_MOVIES="${ARR_MOVIES_DIR:-}" A_SHOWS="${ARR_SHOWS_DIR:-}" A_DOWNLOADS="${ARR_DOWNLOADS_DIR:-}"
+    return
+  fi
+  A_DIR="$(absolute "${ARR_DATA_DIR:-./data}")"
+  [ "$YES" = 0 ] || return 0
+  best="$(list_disks | sort -t "$(printf '\t')" -k2,2 -rn | head -n 1 | cut -f 1)"
+  if [ "$UI_LANG" = fr ]; then
+    say "Où ranger les films et les séries ?
+  1  Automatique (recommandé) : un seul dossier, tout est créé et rangé dedans
+  2  Manuel : tes propres dossiers" ""
+    ask way "Ton choix" 1
+  else
+    say "" "Where should movies and shows go?
+  1  Automatic (recommended): one folder, everything is created and sorted inside
+  2  Manual: your own folders"
+    ask way "Your choice" 1
+  fi
+  if [ "$way" = 2 ]; then
+    A_FOLDERS=manual
+    say "Tes fichiers ne sont jamais déplacés, renommés ni supprimés pendant l'installation." \
+      "Your files are never moved, renamed or deleted during the installation."
+    if [ "$UI_LANG" = fr ]; then
+      ask A_MOVIES "Dossier des films" "$best/films"
+      ask A_SHOWS "Dossier des séries" "$best/series"
+      ask A_DOWNLOADS "Dossier des téléchargements" "$best/telechargements"
+    else
+      ask A_MOVIES "Movies folder" "$best/movies"
+      ask A_SHOWS "Shows folder" "$best/shows"
+      ask A_DOWNLOADS "Downloads folder" "$best/downloads"
+    fi
+  elif [ "$UI_LANG" = fr ]; then
+    ask A_DIR "Dossier (celui proposé a le plus de place)" "${ARR_DATA_DIR:-$best}"
+  else
+    ask A_DIR "Folder (this one has the most space)" "${ARR_DATA_DIR:-$best}"
+  fi
+}
+
 terminal_answers() {
-  local default_dir again
-  default_dir="$(saved DATA_DIR)"
-  default_dir="$(absolute "${ARR_DATA_DIR:-${default_dir:-./data}}")"
-  A_DIR="$default_dir"
+  local again sure
+  A_FOLDERS=auto A_DIR="" A_MOVIES="" A_SHOWS="" A_DOWNLOADS=""
   A_AUDIO="${ARR_AUDIO:-$(saved SETUP_AUDIO)}"
   A_QUALITY="${ARR_QUALITY:-$(saved SETUP_QUALITY)}"
   A_USER="${ARR_USERNAME:-$(saved SETUP_USERNAME)}"
@@ -470,16 +625,18 @@ terminal_answers() {
   if [ "$YES" = 1 ]; then
     [ -n "$A_USER" ] && [ -n "$A_PASS" ] ||
       die "Avec --yes, il faut ARR_USERNAME et ARR_PASSWORD." "--yes needs ARR_USERNAME and ARR_PASSWORD."
+    folder_answers
+    if [ "$A_VPN" = no ]; then vpn_warning; fi
     return
   fi
   if [ "$UI_LANG" = fr ]; then
     ask A_AUDIO "Langue des films : french (VF d'abord) ou original (VO) ?" "$A_AUDIO"
-    ask A_DIR "Dossier des médias" "$A_DIR"
+    folder_answers
     ask A_QUALITY "Qualité : 1080p (conseillé) ou 4k ?" "$A_QUALITY"
     ask A_USER "Identifiant, le même pour toutes les applications" "${A_USER:-admin}"
   else
     ask A_AUDIO "Movie language: original, or french (French audio first)?" "$A_AUDIO"
-    ask A_DIR "Media folder" "$A_DIR"
+    folder_answers
     ask A_QUALITY "Quality: 1080p (recommended) or 4k?" "$A_QUALITY"
     ask A_USER "Username, the same for every app" "${A_USER:-admin}"
   fi
@@ -491,10 +648,11 @@ terminal_answers() {
     [ "$A_PASS" != "$again" ] || break
     say "Les deux sont différents." "They are different."
   done
+  vpn_warning
   if [ "$UI_LANG" = fr ]; then
-    ask A_VPN "Faire passer les téléchargements par ProtonVPN : yes ou no ?" "$A_VPN"
+    ask A_VPN "Faire passer les téléchargements par Proton VPN (recommandé) : oui ou non ?" oui
   else
-    ask A_VPN "Send the downloads through ProtonVPN: yes or no?" "$A_VPN"
+    ask A_VPN "Send the downloads through Proton VPN (recommended): yes or no?" yes
   fi
   case "$A_VPN" in
     [oOyY]*)
@@ -504,38 +662,51 @@ terminal_answers() {
       read -rs A_KEY || true
       if [ "$UI_LANG" = fr ]; then ask A_COUNTRY "Pays" "$A_COUNTRY"; else ask A_COUNTRY "Country" "$A_COUNTRY"; fi
       ;;
-    *) A_VPN=no ;;
+    *)
+      A_VPN=no
+      if [ "$UI_LANG" = fr ]; then
+        ask sure "J'ai compris que mon adresse IP sera visible : oui ou non ?" non
+      else
+        ask sure "I understand that my IP address will be visible: yes or no?" no
+      fi
+      case "$sure" in
+        [oOyY]*) ;;
+        *) die "Relance ./install.sh quand tu as ta clé Proton VPN." "Run ./install.sh again once you have your Proton VPN key." ;;
+      esac
+      ;;
   esac
 }
 
 send_answers() {
-  local ready=0
-  # The folder is checked first, like in the browser.
-  do_folder "$(absolute "$A_DIR")" >/dev/null ||
-    die "Je ne peux pas écrire dans $A_DIR." "Cannot write to $A_DIR."
-  printf '%s\n' "lang=$UI_LANG" "audio=$A_AUDIO" "data_dir=$(absolute "$A_DIR")" \
-    "quality=$A_QUALITY" "username=$A_USER" "password=$A_PASS" "vpn=$A_VPN" \
+  local sender ready=0
+  # The answers travel through a pipe: the password never shows up in the list
+  # of running programs. Meanwhile the assistant may ask to look at a folder.
+  printf '%s\n' "lang=$UI_LANG" "audio=$A_AUDIO" "folders=$A_FOLDERS" "data_dir=$A_DIR" \
+    "movies_dir=$A_MOVIES" "shows_dir=$A_SHOWS" "downloads_dir=$A_DOWNLOADS" \
+    "quality=$A_QUALITY" "username=$A_USER" "password=$A_PASS" "vpn=$A_VPN" "vpn_ack=yes" \
     "vpn_key=$A_KEY" "vpn_country=$A_COUNTRY" |
-    $DOCKER exec -i "$ASSISTANT" python /app/submit.py || ready=$?
+    $DOCKER exec -i "$ASSISTANT" python /app/submit.py &
+  sender=$!
   A_PASS=""
   A_KEY=""
+  while kill -0 "$sender" 2>/dev/null; do
+    serve_request
+    sleep 0.3
+  done
+  wait "$sender" || ready=$?
   [ "$ready" = 0 ] || exit 1
 }
 
 print_links() {
   local host="${LAN_IP:-127.0.0.1}"
   printf '\n'
-  say "C'est prêt." "It is ready."
-  printf '\n'
-  say "  Demander un film ou une série   http://$host:$(saved SEERR_PORT)" \
-    "  Request a movie or a show   http://$host:$(saved SEERR_PORT)"
-  say "  Regarder                        http://$host:$(saved JELLYFIN_PORT)" \
-    "  Watch                       http://$host:$(saved JELLYFIN_PORT)"
-  printf '\n'
-  say "Dernière étape, à faire toi-même : ajouter tes sources (Indexers > Add Indexer)
-  http://$host:$(saved PROWLARR_PORT)" \
-    "Last step, yours to do: add your sources (Indexers > Add Indexer)
-  http://$host:$(saved PROWLARR_PORT)"
+  say "C'est prêt. Garde cette adresse en favori, tout part de là :" \
+    "It is ready. Bookmark this address, everything starts there:"
+  printf '\n  http://%s:%s\n\n' "$host" "$(saved DASHBOARD_PORT)"
+  say "Tu y trouves tes applications, un aide-mémoire et les guides. Dernière étape, à
+faire toi-même : ajouter tes sources. Le premier guide t'y emmène." \
+    "It has your apps, a cheat sheet and the guides. Last step, yours to do: add your
+sources. The first guide takes you there."
   printf '\n'
 }
 
@@ -592,6 +763,12 @@ while [ $# -gt 0 ]; do
 done
 
 detect_language
+case "$ROOT" in
+  *[\'\":\$\`\\]*)
+    die "Le chemin de ce dossier contient un caractère que Docker n'accepte pas : $ROOT" \
+      "The path of this folder has a character that Docker does not accept: $ROOT"
+    ;;
+esac
 OWNER="$(id -u):$(id -g)"
 if [ "$(id -u)" = 0 ]; then OWNER="${SUDO_UID:-1000}:${SUDO_GID:-1000}"; fi
 
@@ -602,7 +779,7 @@ fi
 check_docker
 if [ "$MODE" = terminal ]; then terminal_answers; fi
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT TERM HUP
 prepare_run
 if [ "$MODE" = web ]; then show_link; else send_answers; fi
 main_loop

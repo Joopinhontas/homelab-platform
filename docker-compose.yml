@@ -34,7 +34,7 @@ services:
       TORRENTING_PORT: ${TORRENT_PORT:-6881}
     volumes:
       - ./config/qbittorrent:/config
-      - ${DATA_DIR:-./data}/torrents:/data/torrents
+      - ${DATA_DIR:-./data}:/data
     ports:
       # Same number on both sides: qBittorrent rejects requests otherwise.
       - ${QBITTORRENT_PORT:-8080}:${QBITTORRENT_PORT:-8080}
@@ -75,6 +75,7 @@ services:
       - ./config/radarr:/config
       # One single mount for downloads and library: this is what makes
       # hardlinks possible (no copy, no space used twice). Do not split it.
+      # Every app uses the same /data, so a path means the same everywhere.
       - ${DATA_DIR:-./data}:/data
     ports:
       - ${RADARR_PORT:-7878}:7878
@@ -102,7 +103,7 @@ services:
       <<: *user
     volumes:
       - ./config/bazarr:/config
-      - ${DATA_DIR:-./data}/media:/data/media
+      - ${DATA_DIR:-./data}:/data
     ports:
       - ${BAZARR_PORT:-6767}:6767
 
@@ -115,7 +116,7 @@ services:
       <<: *user
     volumes:
       - ./config/jellyfin:/config
-      - ${DATA_DIR:-./data}/media:/data/media
+      - ${DATA_DIR:-./data}:/data
     ports:
       - ${JELLYFIN_PORT:-8096}:8096
 
@@ -157,7 +158,60 @@ services:
       TZ: ${TZ:-Etc/UTC}
       UN_RADARR_0_URL: http://radarr:7878
       UN_RADARR_0_API_KEY: ${RADARR_API_KEY}
+      UN_RADARR_0_PATHS_0: ${DOWNLOADS_PATH:-/data/torrents}
       UN_SONARR_0_URL: http://sonarr:8989
       UN_SONARR_0_API_KEY: ${SONARR_API_KEY}
+      UN_SONARR_0_PATHS_0: ${DOWNLOADS_PATH:-/data/torrents}
     volumes:
       - ${DATA_DIR:-./data}:/data
+
+  # ---- Dashboard: shortcuts, cheat sheet and guides ----
+  # The one address to bookmark. It cannot touch Docker or your files: it only
+  # knows what is listed below. The keys are shown after a Jellyfin
+  # administrator signs in, and your password is not stored anywhere.
+  dashboard:
+    <<: *common
+    image: python:3-alpine
+    container_name: dashboard
+    command: python /app/dashboard.py
+    user: ${PUID:-1000}:${PGID:-1000}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      PYTHONDONTWRITEBYTECODE: "1"
+      LAN_IP: ${LAN_IP:-}
+      # Other names allowed to open the page, for example media.home
+      DASHBOARD_HOSTS: ${DASHBOARD_HOSTS:-}
+      PROJECT_DIR: ${PROJECT_DIR:-}
+      SETUP_LANG: ${SETUP_LANG:-en}
+      SETUP_USERNAME: ${SETUP_USERNAME:-}
+      COMPOSE_FILES: ${COMPOSE_FILE:-}
+      VPN_COUNTRY: ${VPN_COUNTRY:-}
+      DATA_DIR: ${DATA_DIR:-}
+      MOVIES_DIR: ${MOVIES_DIR:-}
+      SHOWS_DIR: ${SHOWS_DIR:-}
+      DOWNLOADS_DIR: ${DOWNLOADS_DIR:-}
+      MOVIES_PATH: ${MOVIES_PATH:-/data/media/movies}
+      SHOWS_PATH: ${SHOWS_PATH:-/data/media/tv-shows}
+      DOWNLOADS_PATH: ${DOWNLOADS_PATH:-/data/torrents}
+      SEERR_PORT: ${SEERR_PORT:-5055}
+      JELLYFIN_PORT: ${JELLYFIN_PORT:-8096}
+      PROWLARR_PORT: ${PROWLARR_PORT:-9696}
+      RADARR_PORT: ${RADARR_PORT:-7878}
+      SONARR_PORT: ${SONARR_PORT:-8989}
+      BAZARR_PORT: ${BAZARR_PORT:-6767}
+      QBITTORRENT_PORT: ${QBITTORRENT_PORT:-8080}
+      TORRENT_PORT: ${TORRENT_PORT:-6881}
+      DASHBOARD_PORT: ${DASHBOARD_PORT:-8090}
+      RADARR_API_KEY: ${RADARR_API_KEY}
+      SONARR_API_KEY: ${SONARR_API_KEY}
+      PROWLARR_API_KEY: ${PROWLARR_API_KEY}
+      BAZARR_API_KEY: ${BAZARR_API_KEY:-}
+    volumes:
+      - ./setup:/app:ro
+    ports:
+      - ${DASHBOARD_PORT:-8090}:8000
