@@ -1,0 +1,7 @@
+# Added by ./install.sh when the machine has an Intel or AMD graphics chip
+# (/dev/dri). Jellyfin then converts video on that chip instead of the CPU.
+
+services:
+  jellyfin:
+    devices:
+      - /dev/dri:/dev/dri
