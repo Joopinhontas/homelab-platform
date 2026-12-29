@@ -79,7 +79,7 @@ const PICTURES = [
     legend: { fr: ["Demander"], en: ["Request"] } },
   { id: "seerr-import", app: "seerr", page: "/users", marks: (p, l) => [p.locator("button").filter({ hasText: l === "fr" ? /Importer/ : /Import/ }).first()],
     fr: "Seerr, page Utilisateurs : le bouton qui importe les utilisateurs de Jellyfin.", en: "Seerr, Users page: the button that imports the users of Jellyfin.",
-    legend: { fr: ["Importer des utilisateurs Jellyfin"], en: ["Import Jellyfin Users"] } },
+    legend: { fr: ["Importer les utilisateurs Jellyfin"], en: ["Import Jellyfin Users"] } },
 ];
 
 /* A torrent of one file made of zeros, with no address in it. */

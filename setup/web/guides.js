@@ -98,7 +98,7 @@ const GUIDES = [
         { steps: [
           ["Dans {jellyfin}, ouvre **Tableau de bord**, **Utilisateurs**, puis le bouton **+**.", { shot: "jellyfin-user" }],
           "Donne un nom et un mot de passe. Laisse la case administrateur vide.",
-          ["Dans {seerr}, ouvre **Utilisateurs**, **Importer des utilisateurs Jellyfin**.", { shot: "seerr-import" }],
+          ["Dans {seerr}, ouvre **Utilisateurs**, **Importer les utilisateurs Jellyfin**.", { shot: "seerr-import" }],
         ] },
         "La personne se connecte partout avec ce compte. Elle voit les raccourcis de cette page, mais pas l'aide-mémoire : il est réservé aux administrateurs.",
         { title: "Accepter les demandes" },
@@ -251,7 +251,7 @@ const GUIDES = [
         "Range un film par dossier, par exemple `Le Voyage dans la Lune (1902)`. Pour les séries, un dossier par série, avec ses saisons dedans.",
         { steps: [
           "Pose-les dans ton dossier de films ou de séries. Leur chemin est dans l'[aide-mémoire](#sheet). S'ils y sont déjà, ne touche à rien.",
-          "Dans {radarr}, ouvre **Films**, **Importer bibliothèque**, et choisis le dossier proposé.",
+          "Dans {radarr}, ouvre **Films**, **Importation de bibliothèque**, et choisis le dossier proposé.",
           "Vérifie les titres reconnus et corrige ceux qui sont faux.",
           ["En bas, mets **Surveiller** sur **Aucun**, puis appuie sur **Importer**.", { shot: "radarr-import" }],
           "Fais pareil dans {sonarr}, avec **Séries**, **Importer bibliothèque**.",

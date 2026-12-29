@@ -312,7 +312,7 @@ const SHOTS = {
    "height": 450,
    "alt": "Seerr, page Utilisateurs : le bouton qui importe les utilisateurs de Jellyfin.",
    "legend": [
-    "Importer des utilisateurs Jellyfin"
+    "Importer les utilisateurs Jellyfin"
    ]
   },
   "en": {
