@@ -489,7 +489,22 @@ do_login() { # Lire takes a hash of your password: see setup/lire_login.py
   compose exec -T lire python -c "$(cat "$ROOT/setup/lire_login.py")" "$name" "$hashed"
 }
 
-do_recyclarr() { compose exec -T recyclarr recyclarr sync; }
+do_recyclarr() {
+  # Recyclarr downloads the quality guides from GitHub when it starts, and does
+  # not answer before that. When the download fails, a fresh start mends it.
+  local attempt second
+  for attempt in 1 2 3; do
+    for ((second = 0; second < 50; second++)); do
+      case "$(docker inspect --format '{{.State.Health.Status}}' recyclarr 2>/dev/null)" in
+        starting) sleep 1 ;;
+        *) break ;;
+      esac
+    done
+    if compose exec -T recyclarr recyclarr sync; then return 0; fi
+    if [ "$attempt" -lt 3 ]; then compose restart --timeout 5 recyclarr; fi
+  done
+  return 1
+}
 
 do_vainfo() {
   compose exec -T jellyfin /usr/lib/jellyfin-ffmpeg/vainfo --display drm --device /dev/dri/renderD128

@@ -379,6 +379,18 @@ class GoingBack(Folder):
         self.assertEqual(jobs.Job("apps", {}, engine).broken(["radarr"], 300), ["radarr"])
         self.assertLess(time.monotonic() - began, 2)
 
+    def test_quality_settings_are_tried_again(self):
+        for codes, restarts in (([0], 0), ([1, 0], 1), ([1, 1, 1], 2)):
+            engine = PretendDocker(recyclarr={"State": {"Running": True, "Health": {"Status": "healthy"}}})
+            engine.execute = mock.Mock(side_effect=[(code, b"") for code in codes])
+            job = jobs.Job("options", {}, engine)
+            job.compose = mock.Mock()
+            if codes[-1]:
+                self.assertRaises(StepError, job.sync_quality)
+            else:
+                job.sync_quality()
+            self.assertEqual(job.compose.call_count, restarts)
+
 
 class Upkeep(Folder):
     def job(self, name, **options):

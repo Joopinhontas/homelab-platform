@@ -151,6 +151,9 @@ services:
       RECYCLARR_API_KEY: ${RECYCLARR_API_KEY:?Run ./install.sh first}
       RADARR_API_KEY: ${RADARR_API_KEY}
       SONARR_API_KEY: ${SONARR_API_KEY}
+      # Give up a download that stalls, instead of waiting for it for ever.
+      GIT_HTTP_LOW_SPEED_LIMIT: 1000
+      GIT_HTTP_LOW_SPEED_TIME: 20
     volumes:
       - ./config/recyclarr:/config
 
