@@ -30,6 +30,8 @@ version="$(sha256sum "$ROOT/ansible/requirements.txt" | cut -c 1-12)"
 place="$ROOT/state/ansible/$version"
 if [ ! -d "$place" ]; then
   owner="$(stat -c %u:%g "$ROOT")"
+  # Nothing installed yet: without this, Docker would create the folder as root.
+  [ -d "$ROOT/state" ] || install -d -m 700 -o "${owner%:*}" -g "${owner#*:}" "$ROOT/state"
   $docker run --rm --user "$owner" --cap-drop ALL --security-opt no-new-privileges \
     -e HOME=/tmp -e VERSION="$version" -v "$ROOT/ansible/requirements.txt:/requirements.txt:ro" \
     -v "$ROOT/state:/state" "$IMAGE" sh -ec '
