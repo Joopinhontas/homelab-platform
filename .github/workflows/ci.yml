@@ -26,9 +26,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The same Python as scripts/ansible.sh.
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: pip install "$(grep -o '^ansible-core==[0-9.]*' ansible/requirements.txt)" ansible-lint
       - run: ansible-playbook ansible/playbook.yml -i ansible/inventory.example.ini --syntax-check
       - run: ansible-lint ansible/playbook.yml
