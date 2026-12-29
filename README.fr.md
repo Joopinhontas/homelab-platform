@@ -189,8 +189,6 @@ Pour ajouter le VPN plus tard, relance `./install.sh`.
 
 ## Mettre à jour et revenir en arrière
 
-<!-- A CONFIRMER : --undo et --restore avec le code final, tests en cours. Le retour arrière automatique est prouvé. -->
-
 Dans **Entretien**, appuie sur **Tout mettre à jour**. La mise à jour peut aussi attendre que plus personne ne regarde ni ne télécharge.
 
 1. Tes réglages sont sauvegardés d'abord.

@@ -189,8 +189,6 @@ To add the VPN later, run `./install.sh` again.
 
 ## Update and go back
 
-<!-- A CONFIRMER: --undo and --restore with the final code, tests in progress. The automatic way back is proven. -->
-
 In **Upkeep**, press **Update everything**. The update can also wait until nobody is watching or downloading.
 
 1. Your settings are saved first.
