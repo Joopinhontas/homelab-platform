@@ -95,7 +95,12 @@ const signIn = {
   async qbittorrent(context) { await context.request.post(url("qbittorrent", "/api/v2/auth/login"), { form: { username: USER, password: PASSWORD } }); },
   async bazarr(context) { await context.request.post(url("bazarr", "/api/system/account?action=login"), { form: { username: USER, password: PASSWORD } }); },
   async seerr(context) { await context.request.post(url("seerr", "/api/v1/auth/jellyfin"), { data: { username: USER, password: PASSWORD } }); },
-  async jellyfin(context) {
+  async jellyfin(context, lang) {
+    // First the name that the installer gives: the browser keeps the one it sees when it signs in.
+    const app = 'MediaBrowser Client="shots", Device="shots", DeviceId="shots", Version="1"', place = url("jellyfin", "/System/Configuration");
+    const { AccessToken } = await (await context.request.post(url("jellyfin", "/Users/AuthenticateByName"), { headers: { Authorization: app }, data: { Username: USER, Pw: PASSWORD } })).json();
+    const headers = { Authorization: `${app}, Token="${AccessToken}"` }, now = await (await context.request.get(place, { headers })).json();
+    await context.request.post(place, { headers, data: { ...now, ServerName: lang === "fr" ? "Médiathèque" : "Media library" } });
     const page = await context.newPage();
     await page.goto(url("jellyfin", "/web/#/login"));
     await page.fill("#txtManualName", USER, { timeout: 60000 });
@@ -179,7 +184,7 @@ function around(boxes, width, height, above) {
     const context = await browser.newContext({ viewport: { width: 1180, height: 720 }, deviceScaleFactor: 1.5, locale: lang === "fr" ? "fr-FR" : "en-US", colorScheme: "dark" });
     await signIn.arr(context, "radarr");
     await signIn.arr(context, "prowlarr");
-    for (const app of ["qbittorrent", "bazarr", "seerr", "jellyfin"]) await signIn[app](context);
+    for (const app of ["qbittorrent", "bazarr", "seerr", "jellyfin"]) await signIn[app](context, lang);
     const key = {};
     for (const app of Object.keys(at)) key[app] = await speak(context, app, lang);
     const version = await versions(context, key);
