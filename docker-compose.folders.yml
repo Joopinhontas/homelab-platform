@@ -1,0 +1,34 @@
+# Added by ./install.sh when your movies, shows and downloads live in places
+# that cannot share one mount (two disks, for example).
+#
+# The apps still see the usual folders under /data. The price: Radarr and
+# Sonarr copy a finished download instead of linking it, so it takes its space
+# twice for as long as the torrent is kept.
+
+services:
+  qbittorrent:
+    volumes:
+      - ${DOWNLOADS_DIR:?Run ./install.sh first}:/data/torrents
+      # Manga and comics, when you turn that option on.
+      - ${DATA_DIR:?Run ./install.sh first}/media:/data/media
+
+  radarr: &everything
+    volumes:
+      - ${MOVIES_DIR:?Run ./install.sh first}:/data/media/movies
+      - ${SHOWS_DIR:?Run ./install.sh first}:/data/media/tv-shows
+      - ${DOWNLOADS_DIR:?Run ./install.sh first}:/data/torrents
+
+  sonarr: *everything
+
+  unpackerr: *everything
+
+  bazarr: &library
+    volumes:
+      - ${MOVIES_DIR:?Run ./install.sh first}:/data/media/movies
+      - ${SHOWS_DIR:?Run ./install.sh first}:/data/media/tv-shows
+
+  jellyfin: *library
+
+  lidarr:
+    volumes:
+      - ${DOWNLOADS_DIR:?Run ./install.sh first}:/data/torrents

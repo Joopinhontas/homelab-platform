@@ -1,220 +1,370 @@
-# homelab-platform
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-dark.svg">
+    <img src="docs/readme/banner-light.svg" alt="Homelab Platform, par Joopin's Lab. Une chouette au milieu de onze outils reliés entre eux." width="100%">
+  </picture>
+</p>
 
-> Lire en : [English](README.md) | **Français**
+<h1 align="center">Ta propre médiathèque à la maison, installée en une commande</h1>
 
-Une stack media self-hosted prête à l'emploi (le combo *arr plus Jellyfin), emballée dans l'infrastructure-as-code que j'utilise sur mon propre serveur : reverse proxy, observabilité, et durcissement système.
+<p align="center">Tu demandes un film ou une série. Il est trouvé, téléchargé, rangé, sous-titré, et il apparaît sur ta télé, ton ordinateur et ton téléphone.</p>
 
-L'idée est simple. Tu clones ce dépôt et tu obtiens en une commande une médiathèque automatique qui tourne, tout en montrant comment je gère une plateforme self-hosted de bout en bout (Terraform, Ansible, monitoring, CI).
+<p align="center">
+  <a href="https://github.com/Joopinhontas/homelab-platform/actions/workflows/ci.yml"><img src="https://github.com/Joopinhontas/homelab-platform/actions/workflows/ci.yml/badge.svg" alt="État des tests automatiques"></a>
+  <a href="https://github.com/Joopinhontas/homelab-platform/releases/latest"><img src="https://img.shields.io/github/v/release/Joopinhontas/homelab-platform?label=version&labelColor=0B0B0C&color=C23C00" alt="Dernière version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Joopinhontas/homelab-platform?label=licence&labelColor=0B0B0C&color=C23C00" alt="Licence"></a>
+</p>
 
-Deux façons de l'utiliser :
+<p align="center"><a href="README.md">English</a> · <b>Français</b></p>
 
-- **Juste la stack media**, si tu veux une médiathèque perso qui télécharge et range tes films et séries toute seule. Une commande, aucune connaissance Docker requise.
-- **La plateforme complète**, si tu veux aussi le reverse proxy provisionné en Terraform, la stack de monitoring et le playbook de durcissement. C'est la partie vitrine, celle qui montre les patterns d'infra.
-
-## Ce que tu obtiens
-
-| Service | Rôle |
-|---|---|
-| **qBittorrent** | Le client torrent, il télécharge les fichiers. Peut passer par un VPN (voir plus bas). |
-| **Prowlarr** | Gère tes indexers et les partage à Radarr et Sonarr. |
-| **Radarr / Sonarr** | Cherchent, téléchargent et rangent tes films et tes séries. |
-| **Bazarr** | Récupère les sous-titres automatiquement. |
-| **Jellyfin** | Le lecteur, ta médiathèque avec les affiches, sur PC, TV et téléphone. |
-| **Jellyseerr** | L'interface où tu cliques "je veux ce film" et le reste se fait tout seul. |
-| **Recyclarr** | Applique des profils de qualité propres (basés sur les TRaSH Guides) dans Radarr et Sonarr. Config fournie. |
-| **Unpackerr** | Extrait les archives des téléchargements pour que Radarr et Sonarr les importent. |
-| **FlareSolverr** | Contourne les protections Cloudflare de certains indexers. |
-
-Autour, la partie infrastructure :
-
-| Dossier | Rôle |
-|---|---|
-| `terraform/` | Provisionne un reverse proxy Traefik (avec Let's Encrypt) et Watchtower via le provider Docker. Les mêmes patterns HCL que sur un vrai cloud, sans compte cloud à gérer. |
-| `docker-compose.monitoring.yml` | Prometheus, Loki, Promtail, Grafana, node-exporter et cAdvisor. Datasources et dashboards chargés automatiquement, aucun clic manuel dans Grafana. |
-| `ansible/` | Durcissement SSH, fail2ban, ufw en refus par défaut, mises à jour de sécurité automatiques. Idempotent, testé contre un conteneur jetable. |
-| `.github/workflows/ci.yml` | terraform fmt et validate, ansible-lint, vérification des fichiers compose, shellcheck. Tourne à chaque push. |
-
-## Avant de commencer
-
-Il te faut Docker et Docker Compose.
-
-- **Windows ou Mac** : installe [Docker Desktop](https://www.docker.com/products/docker-desktop/). Pendant l'installation sur Windows, laisse coché WSL 2 et redémarre à la fin. Lance Docker Desktop et attends que l'icône baleine soit stable.
-- **Linux** : installe Docker Engine et le plugin Compose depuis le [guide officiel](https://docs.docker.com/engine/install/).
-
-Prévois aussi de la place disque. Les films et séries prennent vite plusieurs centaines de Go.
-
-## Démarrage rapide (la stack media)
+## Installer
 
 ```bash
 git clone https://github.com/Joopinhontas/homelab-platform.git
 cd homelab-platform
-cp .env.example .env
-docker compose up -d
+./install.sh
 ```
 
-C'est tout. Docker télécharge les images (quelques minutes la première fois) et démarre la stack. Sur Windows, remplace `cp` par `copy`.
+Une page s'ouvre dans ton navigateur. Elle pose cinq questions, puis démarre les applications et les relie entre elles. Aucune clé d'API à copier, aucun fichier à modifier.
 
-Pour tout arrêter : `docker compose down`. Pour relancer : `docker compose up -d`. Tes données restent sur le disque, rien ne se perd.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/install-still.fr.png">
+  <img src="docs/readme/install.fr.gif" alt="La page d'installation. Chaque étape de la liste se coche, et l'application correspondante s'allume autour de la chouette. À la fin, la page annonce : C'est prêt." width="100%">
+</picture>
 
-### Les adresses de tes services
+<sub>La vraie page, en accéléré, avec des données inventées. La durée dépend surtout de ta connexion : une installation complète a pris 1 min 35 sur une machine de test de GitHub, compte plus long chez toi.</sub>
 
-| Service | Adresse |
+### Avant de commencer
+
+Il te faut un ordinateur qui reste allumé, avec de la place pour les films. Avec les limites de départ, un film de deux heures prend jusqu'à 15 Go environ en 1080p et 24 Go en 4K.
+
+- **Linux** : git, et rien d'autre. Si Docker manque, l'installateur propose de l'installer.
+- **Mac** : installe [Docker Desktop](https://www.docker.com/products/docker-desktop/) et ouvre-le.
+- **Windows** : passe par Docker Desktop avec WSL 2.
+
+Mac et Windows sont prévus, mais [pas encore testés](#ce-qui-nest-pas-testé).
+
+<details>
+<summary><b>Windows, étape par étape</b></summary>
+
+1. Installe [Docker Desktop](https://www.docker.com/products/docker-desktop/) en laissant WSL 2 coché.
+2. Installe Ubuntu depuis le Microsoft Store.
+3. Dans Docker Desktop, ouvre **Settings**, **Resources**, **WSL integration**, et active Ubuntu.
+4. Tape les trois commandes ci-dessus dans la fenêtre Ubuntu.
+
+</details>
+
+<details>
+<summary><b>Un serveur sans écran, ou sans navigateur</b></summary>
+
+| Ta situation | Commande |
 |---|---|
-| qBittorrent | http://localhost:8080 |
-| Prowlarr | http://localhost:9696 |
-| Radarr | http://localhost:7878 |
-| Sonarr | http://localhost:8989 |
-| Bazarr | http://localhost:6767 |
-| Jellyfin | http://localhost:8096 |
-| Jellyseerr | http://localhost:5055 |
+| Le serveur est une autre machine de la maison | `./install.sh --lan`, puis ouvre le lien depuis ton ordinateur |
+| Tu préfères le terminal | `./install.sh --terminal` |
+| Tu automatises | `./install.sh --yes`, voir `./install.sh --help` |
 
-### Comment les dossiers sont rangés
+</details>
 
-La stack utilise un seul dossier `data`, découpé en deux :
+## Deux façons d'installer
 
-- `data/torrents` : là où qBittorrent télécharge.
-- `data/media/movies` et `data/media/tv` : la médiathèque propre, rangée par Radarr et Sonarr.
+À la fin des questions, tu choisis.
 
-Cette organisation permet à Radarr et Sonarr de faire des liens physiques (hardlinks) au lieu de copier les fichiers. Résultat : pas de doublons, pas d'espace gaspillé, et le rangement est instantané. Ne change pas cette structure, tout est déjà réglé pour.
+![Le récapitulatif de tes réponses, avec deux choix : Tout installer pour moi, recommandé, ou Guide-moi, je veux apprendre](docs/setup.fr.png)
 
-Les configs de chaque service vivent dans `config/`. Ce dossier n'est pas versionné (il contient tes clés et mots de passe), sauf la config Recyclarr fournie en exemple.
+**Tout installer pour moi** fait tout le travail pendant que tu regardes.
 
-## Configuration, dans l'ordre
+**Guide-moi, je veux apprendre** te confie le travail en douze étapes, en expliquant l'intérêt de chacune. Tu tapes les commandes et tu remplis les pages toi-même, puis le bouton **Vérifier** contrôle le résultat et dit ce qui manque. Si tu bloques, **Fais cette étape pour moi** prend le relais, et **Finir automatiquement** s'occupe du reste.
 
-Fais les étapes dans cet ordre, chaque service a besoin du précédent.
+<details>
+<summary><b>Voir une étape du mode guidé</b></summary>
 
-### 1. qBittorrent
+![Première étape du mode guidé : trois commandes pour créer les dossiers, avec un bouton Copier pour chacune, puis les boutons Vérifier et Fais cette étape pour moi](docs/readme/guide.fr.png)
 
-qBittorrent génère un mot de passe temporaire au premier démarrage. Il faut aller le lire.
+</details>
 
-1. Dans Docker Desktop, onglet Containers, clique sur `qbittorrent` puis Logs. Cherche la ligne `A temporary password is provided for this session: xxxxxxxx` et copie ce mot de passe. (En ligne de commande : `docker logs qbittorrent`.)
-2. Va sur http://localhost:8080. Identifiant `admin`, mot de passe celui que tu viens de copier.
-3. Outils, Options, Interface Web : change le nom d'utilisateur et le mot de passe pour quelque chose que tu retiens.
-4. Options, Téléchargements : mets le dossier de sauvegarde par défaut sur `/data/torrents`.
+## La seule chose qui te reste
 
-### 2. Prowlarr
+L'installateur n'ajoute aucune source, donc la recherche ne trouve rien au début. Ouvre **Prowlarr** (http://localhost:9696), puis **Indexers**, **Add Indexer**, et choisis des sites auxquels tu as le droit d'accéder. Ils arrivent tout seuls dans Radarr et Sonarr.
 
-1. Va sur http://localhost:9696 et crée un identifiant.
-2. Onglet Indexers, bouton Add Indexer. Ajoute quelques indexers, teste les avec Test, garde ceux qui répondent.
-3. Settings, Apps, bouton plus. Ajoute **Radarr** :
-   - Prowlarr Server : `http://prowlarr:9696`
-   - Radarr Server : `http://radarr:7878`
-   - API Key : celle de Radarr (http://localhost:7878, Settings, General, tout en haut).
-   - Test, puis Save.
-4. Refais pour **Sonarr** : Sonarr Server `http://sonarr:8989`, avec l'API Key de Sonarr.
-5. Optionnel, pour les indexers protégés par Cloudflare : Settings, Indexers, ajoute un proxy FlareSolverr avec l'adresse `http://flaresolverr:8191`.
+Si un site contrôle d'abord ses visiteurs, donne-lui l'étiquette `flaresolverr` dans Prowlarr.
 
-Tes indexers apparaissent maintenant tout seuls dans Radarr et Sonarr.
+## Ton tableau de bord
 
-### 3. Radarr et Sonarr
+Il est à l'adresse http://localhost:8090. **Accueil** te dit si tout marche et t'emmène vers tes applications. Survole une application pour lire à quoi elle sert.
 
-Pour chacun (Radarr sur 7878, Sonarr sur 8989) :
+![La page Accueil : Tout va bien, un bouton pour demander un film ou une série, un bouton pour regarder, et la carte des applications reliées](docs/readme/home.fr.png)
 
-1. Crée un identifiant au premier lancement.
-2. Settings, Media Management, active Use Hardlinks, puis Add Root Folder : `/data/media/movies` pour Radarr, `/data/media/tv` pour Sonarr.
-3. Settings, Download Clients, bouton plus, qBittorrent :
-   - Host : `qbittorrent`, Port : `8080`
-   - Username et Password : ceux de qBittorrent
-   - Category : `radarr` pour Radarr, `sonarr` pour Sonarr
-   - Test, puis Save.
+**Entretien** met à jour, sauvegarde et prévient. Chaque tâche a un interrupteur pour qu'elle tourne toute seule, et un bouton pour la lancer maintenant.
 
-### 4. Recyclarr (profils de qualité)
+![La page Entretien : un bouton pour tout mettre à jour, puis les tâches automatiques : mises à jour, sauvegarde des réglages, place sur le disque, téléchargements bloqués](docs/readme/upkeep.fr.png)
 
-La config est déjà fournie dans `config/recyclarr/recyclarr.yml`. Elle applique des profils propres basés sur les TRaSH Guides (WEB-1080p pour les séries, HD Bluray plus WEB pour les films). Il te reste juste à mettre tes clés API :
+**Outils** ajoute ce que tu veux, quand tu veux.
 
-1. Ouvre `config/recyclarr/recyclarr.yml`.
-2. Remplace les deux `METS_TA_CLE_API_ICI` par les clés API de Sonarr et Radarr (Settings, General de chaque appli).
-3. Applique la config : `docker compose exec recyclarr recyclarr sync`.
+![La page Outils : Lire et Kavita, Audiobookshelf, Lidarr et Navidrome, Portainer, chacun avec un bouton Ajouter](docs/readme/tools.fr.png)
 
-Tes profils de qualité et formats sont maintenant configurés, sans passer des heures à cliquer.
+**Apprendre** contient les guides (sources, télé et téléphone, sous-titres, comptes de la famille) et un aide-mémoire des adresses et des dossiers.
 
-### 5. Bazarr
+<sub>Ces pages montrent des données inventées.</sub>
 
-1. Va sur http://localhost:6767.
-2. Settings, Sonarr et Settings, Radarr : renseigne l'adresse (`http://sonarr:8989`, `http://radarr:7878`) et la clé API de chacun.
-3. Settings, Languages : choisis tes langues de sous-titres et crée un profil.
-4. Settings, Providers : ajoute des fournisseurs de sous-titres (OpenSubtitles et autres).
+## Le parcours d'une demande
 
-### 6. Jellyfin
-
-1. Va sur http://localhost:8096, suis l'assistant et crée ton compte administrateur.
-2. Ajoute deux bibliothèques : type Movies, dossier `/data/media/movies`, et type Shows, dossier `/data/media/tv`.
-
-### 7. Jellyseerr
-
-1. Va sur http://localhost:5055, choisis Sign in with Jellyfin, serveur `http://jellyfin:8096`.
-2. Relie Radarr (`radarr`, port 7878, clé API) et Sonarr (`sonarr`, port 8989, clé API), avec le bon Root Folder pour chacun.
-
-Tu cherches un film ou une série dans Jellyseerr, tu cliques Request, et la machine s'occupe du reste.
-
-## Le déroulé complet
-
-1. Tu demandes un film dans Jellyseerr.
-2. Jellyseerr prévient Radarr.
-3. Radarr cherche via les indexers de Prowlarr, choisit la meilleure version selon les profils Recyclarr, et l'envoie à qBittorrent.
-4. qBittorrent télécharge dans `data/torrents`.
-5. Radarr range le fichier dans `data/media/movies` par lien physique, Bazarr ajoute les sous-titres.
-6. Jellyfin voit le nouveau film et l'affiche avec son affiche.
-
-Les services se parlent entre eux par leur nom (`radarr`, `sonarr`, `qbittorrent`). Docker gère ça en interne, tu n'as aucun DNS ni réseau à configurer.
-
-## Ajouter un VPN ProtonVPN
-
-Par défaut qBittorrent télécharge en direct. Le jour où tu prends un abonnement ProtonVPN, tu peux faire passer tout son trafic par le VPN. Le fichier `docker-compose.vpn.yml` est déjà prêt.
-
-1. Sur ton compte ProtonVPN, génère une configuration WireGuard.
-2. Repère la ligne `PrivateKey` dans le fichier généré et copie sa valeur.
-3. Ouvre `docker-compose.vpn.yml`, remplace `WIREGUARD_PRIVATE_KEY=A_REMPLIR` par ta clé, et choisis un pays sur la ligne `SERVER_COUNTRIES`.
-4. Arrête la stack normale, puis lance la version VPN :
-
-```bash
-docker compose down
-docker compose -f docker-compose.vpn.yml up -d
+```mermaid
+flowchart TD
+    toi([Toi]) -->|demande un film ou une série| seerr[Seerr]
+    seerr --> arr[Radarr pour les films<br>Sonarr pour les séries]
+    arr <-->|quelle source l'a ?| prowlarr[Prowlarr]
+    arr -->|télécharge celui-ci| qbit[qBittorrent<br>par le VPN si tu l'as activé]
+    qbit -->|terminé| mediatheque[(Ta médiathèque)]
+    bazarr[Bazarr] -->|sous-titres| mediatheque
+    mediatheque --> jellyfin[Jellyfin]
+    jellyfin -->|télé, ordinateur, téléphone| toi
 ```
 
-qBittorrent ne peut alors sortir que par le VPN. Si le VPN tombe, qBittorrent perd le réseau, il n'y a pas de fuite d'adresse IP.
+Radarr et Sonarr choisissent la version selon la qualité, la langue et la taille. La médiathèque et les téléchargements partagent ensuite le même fichier sur le disque (un *hardlink*) : rien ne prend deux fois la place quand les deux dossiers sont sur le même disque.
 
-## Aller plus loin : la plateforme complète
+## Ce que tu obtiens
 
-La stack media ci-dessus se suffit à elle-même. Le reste du dépôt montre comment je l'exploite en conditions réelles.
+| Application | Son rôle | Port |
+|---|---|---|
+| **Seerr** | La page où tu demandes films et séries | [5055](http://localhost:5055) |
+| **Jellyfin** | Le lecteur | [8096](http://localhost:8096) |
+| **Radarr** | Cherche et range les films | [7878](http://localhost:7878) |
+| **Sonarr** | Cherche et range les séries | [8989](http://localhost:8989) |
+| **Prowlarr** | Garde tes sources | [9696](http://localhost:9696) |
+| **qBittorrent** | Télécharge | [8080](http://localhost:8080) |
 
-**Reverse proxy provisionné en Terraform.** Le dossier `terraform/` déclare un reverse proxy Traefik (avec certificats Let's Encrypt automatiques) et Watchtower, via le provider Docker. Aucun compte cloud requis, mais les mêmes patterns HCL (resources, variables, state, plan et apply) que sur AWS ou GCP.
+Chaque port est un lien qui marche sur l'ordinateur de l'installation. Depuis un autre appareil, remplace `localhost` par l'adresse de cet ordinateur.
 
-```bash
-terraform -chdir=terraform init
-terraform -chdir=terraform apply
+Ces quatre-là sont inclus aussi, et tu peux t'en passer :
+
+| Application | Son rôle |
+|---|---|
+| **Bazarr** | Trouve les sous-titres, http://localhost:6767 |
+| **Recyclarr** | Applique chaque nuit de bons réglages de qualité |
+| **Unpackerr** | Décompresse les archives |
+| **FlareSolverr** | Aide avec les sources qui contrôlent leurs visiteurs |
+
+Si un port est déjà pris, l'installateur en choisit un autre et te le dit. Sur une télé ou un téléphone, installe l'application Jellyfin et donne l'adresse affichée à la fin de l'installation.
+
+<details>
+<summary><b>Ce que l'installateur règle pour toi</b></summary>
+
+- **La qualité d'image**, d'après les [TRaSH Guides](https://trash-guides.info), en 1080p ou en 4K, avec une limite de taille pour qu'un film ne remplisse pas ton disque.
+- **Ta langue** : version française d'abord, ou version originale.
+- **La vidéo sur la puce graphique** : avec une puce Intel ou AMD sous Linux, Jellyfin l'utilise. Les cartes NVIDIA ne sont pas configurées.
+- **Un identifiant et un mot de passe**, les tiens, pour toutes les applications.
+- **Une vérification finale** : les liaisons entre les applications sont testées avant que la page annonce que c'est prêt.
+
+</details>
+
+### Outils facultatifs
+
+Ils sont désactivés au départ. Ajoute-les sur le récapitulatif de l'installation automatique, ou plus tard dans **Outils**.
+
+| Outil | À quoi il sert | Mémoire | Disque |
+|---|---|---|---|
+| [**Lire**](https://github.com/Joopinhontas/lire) + **Kavita** | Demander des mangas, des BD et des livres, puis les lire | 530&nbsp;Mo | 985&nbsp;Mo |
+| **Audiobookshelf** | Écouter livres audio et podcasts. Tu ajoutes les fichiers toi-même, rien n'est téléchargé pour toi | 120&nbsp;Mo | 653&nbsp;Mo |
+| **Lidarr** + **Navidrome** | Demander des albums, puis les écouter | 130&nbsp;Mo | 784&nbsp;Mo |
+| **Portainer** | Voir et piloter les conteneurs, pour apprendre Docker. Son compte a [tous les pouvoirs sur l'ordinateur](#sécurité) | 25&nbsp;Mo | 202&nbsp;Mo |
+
+<sub>Mémoire mesurée au repos, avec des bibliothèques vides. Le disque est la taille de l'application elle-même, avant tes fichiers.</sub>
+
+Les comptes, les bibliothèques et les liaisons sont créés pour toi. Retirer un outil garde ses réglages et tes fichiers. Effacer ses réglages est un geste séparé.
+
+En bas de la page **Outils**, **Habillage Joopin's Lab** donne un style cinéma à Jellyfin et le mode sombre à Portainer. Il est désactivé au départ, et un bouton le retire. Celui de Jellyfin charge un fichier et des polices depuis Internet.
+
+## VPN
+
+Sans VPN, tous ceux qui partagent le même fichier peuvent voir ton adresse Internet. L'installateur peut faire passer les téléchargements, et eux seuls, par [Proton VPN](https://protonvpn.com). Il faut un abonnement payant. Si le VPN se coupe, qBittorrent n'a plus de réseau : rien ne sort sans protection.
+
+<details>
+<summary><b>Obtenir la clé chez Proton VPN</b></summary>
+
+1. Dans ton compte Proton VPN, ouvre **Téléchargements**, **Configuration WireGuard**.
+2. Active **NAT-PMP (redirection de port)** et crée le fichier.
+3. Colle son contenu quand l'installateur le demande.
+
+Pour ajouter le VPN plus tard, relance `./install.sh`.
+
+</details>
+
+## Mettre à jour et revenir en arrière
+
+Dans **Entretien**, appuie sur **Tout mettre à jour**. La mise à jour peut aussi attendre que plus personne ne regarde ni ne télécharge.
+
+1. Tes réglages sont sauvegardés d'abord.
+2. Les nouvelles versions sont téléchargées, puis démarrées.
+3. Chaque application et chaque liaison est contrôlée.
+4. Si quelque chose a cassé, les applications et les réglages d'avant reviennent tout seuls.
+
+Tu peux aussi annuler plus tard la dernière mise à jour des applications. Les nouvelles versions de ce projet viennent de ses releases GitHub, et une archive qui ne correspond pas à sa somme de contrôle SHA-256 est refusée.
+
+<details>
+<summary><b>La même chose dans le terminal</b></summary>
+
+| Je veux | Commande |
+|---|---|
+| Changer un réglage (langue, qualité, VPN...) | `./install.sh` à nouveau, tes données sont gardées |
+| Tout mettre à jour | `./install.sh --update` |
+| Annuler la dernière mise à jour | `./install.sh --undo` |
+| Sauvegarder les réglages maintenant | `./install.sh --task backup` |
+| Lister les sauvegardes | `./install.sh --restore` |
+| Remettre une sauvegarde | `./install.sh --restore FICHIER` |
+| Arrêter, redémarrer | `docker compose stop`, `docker compose up -d` |
+| Comprendre pourquoi une application va mal | `docker compose logs radarr` |
+
+</details>
+
+<details>
+<summary><b>Ce que font les tâches d'entretien</b></summary>
+
+- **Recherche de mises à jour** : regarde une fois par jour et te prévient. Elle n'installe rien. C'est la seule tâche active au départ.
+- **Sauvegarde des réglages** : garde les sept dernières copies. Tes films n'y sont pas.
+- **Place sur le disque** : prévient quand le disque est rempli à 85 %, puis à 95 %.
+- **Téléchargements bloqués** : liste ceux qui n'avancent plus.
+- **Films très lourds** : les liste, ne remplace rien.
+- **Partages terminés** et **Fichiers oubliés** suppriment des téléchargements devenus inutiles. Elles montrent toujours la liste exacte d'abord, et s'arrêtent toutes seules au-delà d'un plafond.
+
+</details>
+
+<details>
+<summary><b>Où se trouve chaque chose</b></summary>
+
+- `config/` : les réglages des applications
+- `state/backups/` : les sauvegardes
+- `.env` : tes choix et les clés privées, lisible par ton compte seulement
+- `data/` : films, séries et téléchargements, sauf si tu as choisi un autre endroit
+
+```text
+data/
+├── media/
+│   ├── movies/
+│   └── tv-shows/
+└── torrents/
+    ├── movies/
+    ├── tv-shows/
+    └── incomplete/
 ```
 
-**Observabilité.** La stack de monitoring donne les métriques (Prometheus, node-exporter, cAdvisor) et les logs (Loki, Promtail) de tout ce qui tourne, dans Grafana, avec dashboards préchargés.
+`media` est la médiathèque, `torrents` les téléchargements. Garde les deux sur le même disque, sinon chaque film prend deux fois sa place.
 
-```bash
-docker compose -f docker-compose.monitoring.yml up -d
-```
+</details>
 
-Grafana est ensuite sur http://localhost:3000 (login `admin` / `admin`, à changer via `GRAFANA_ADMIN_PASSWORD`).
+## Sécurité
 
-**Durcissement système.** Le rôle Ansible dans `ansible/` applique SSH sans mot de passe, fail2ban, un pare-feu en refus par défaut et les mises à jour de sécurité automatiques. Idempotent : un second passage rapporte zéro changement.
+- **Reste à la maison.** Ces applications sont faites pour ton réseau domestique. N'ouvre pas leurs ports sur ta box. Pour regarder de l'extérieur, passe par un VPN vers chez toi, comme WireGuard.
+- **La page d'installation** ne répond que sur cet ordinateur, sauf si tu demandes `--lan`. Son lien marche une fois, et la page se ferme à la fin.
+- **Ton mot de passe** n'est pas écrit dans `.env`. Chaque application garde son propre compte, comme d'habitude.
+- **Le tableau de bord** montre l'état des applications à toute la maison. L'entretien, les outils et les clés demandent le compte d'un administrateur Jellyfin.
 
-```bash
-ansible-galaxy collection install -r ansible/requirements.yml
-ansible-playbook ansible/playbook.yml -i ansible/inventory.example.ini
-```
+**Un service a un grand pouvoir : le keeper.** C'est lui qui met à jour et sauvegarde, il peut donc parler à Docker (par son *socket*). Qui contrôle Docker contrôle tout l'ordinateur, comme le compte administrateur (*root*). C'est pour ça qu'il est séparé des autres, sans page et sans port. Le tableau de bord lui laisse des demandes, et il ne lance que ce qui figure sur une liste fixe. Tu peux le désactiver : relance `./install.sh` et retire-le sur le récapitulatif. Le tableau de bord continue de marcher, et tu tapes toi-même les commandes de mise à jour.
 
-Le raccourci `./scripts/bootstrap.sh` monte le reverse proxy et le monitoring d'un coup. L'architecture des deux couches est détaillée dans [`docs/architecture.md`](docs/architecture.md).
+Portainer a le même pouvoir, avec une page à lui. Ne l'ajoute que si tu en as besoin, avec un mot de passe que tu ne donnes à personne.
 
-Note de sécurité : les interfaces d'administration (dashboard Traefik, Grafana, les *arr) ne devraient jamais être exposées sur `0.0.0.0` en production. Les fichiers compose de ce dépôt utilisent des ports localhost pour les tests. Mets les derrière le reverse proxy avec une authentification, ou lie les à ton interface LAN ou VPN, avant d'ouvrir l'hôte.
+## Questions fréquentes
 
-## Petits problèmes courants
+<details>
+<summary><b>C'est gratuit ?</b></summary>
 
-- **Une adresse ne répond pas tout de suite.** Certains services mettent une minute à démarrer la première fois. Attends et rafraîchis.
-- **qBittorrent refuse le mot de passe.** Relis le mot de passe temporaire dans les logs, ou redémarre juste ce conteneur pour en générer un nouveau.
-- **Le test échoue avec Host `qbittorrent`.** Utilise bien `qbittorrent` comme host, pas `localhost`. Entre conteneurs, on s'appelle par le nom du service.
-- **Un port est déjà pris.** Change le premier chiffre du port dans le compose (par exemple `8096:8096` devient `18096:8096`) et utilise la nouvelle adresse.
+Oui, et toutes les applications aussi. Seul le VPN est payant, et il est facultatif.
+
+</details>
+
+<details>
+<summary><b>J'ai déjà des films. Je peux les garder ?</b></summary>
+
+Oui. Choisis **Manuel** à la question des dossiers et donne les tiens. L'installateur ne déplace et ne supprime pas tes fichiers. Le guide **Importer ma bibliothèque** du tableau de bord explique ensuite comment les ajouter.
+
+</details>
+
+<details>
+<summary><b>Un film reste « demandé »</b></summary>
+
+Aucune source ne l'a, ou tu n'en as pas encore ajouté. Regarde dans Radarr, puis dans Prowlarr.
+
+</details>
+
+<details>
+<summary><b>« Docker ne répond pas »</b></summary>
+
+Ouvre Docker Desktop, ou lance `sudo systemctl start docker` sous Linux.
+
+</details>
+
+<details>
+<summary><b>Une étape de l'installation a échoué</b></summary>
+
+Appuie sur **Réessayer**. L'installateur repart de ce qui existe déjà.
+
+</details>
+
+<details>
+<summary><b>« Ce lien a déjà servi »</b></summary>
+
+Le lien ne s'ouvre que dans un seul navigateur. Arrête avec Ctrl+C et relance `./install.sh`.
+
+</details>
+
+<details>
+<summary><b>Les applications ne démarrent pas avec le VPN</b></summary>
+
+La clé est fausse ou a expiré. Crée un nouveau fichier sur le site de Proton VPN et relance `./install.sh`.
+
+</details>
+
+<details>
+<summary><b>Je viens d'une ancienne version de ce dépôt</b></summary>
+
+Donne l'identifiant et le mot de passe de tes qBittorrent et Jellyfin existants.
+
+</details>
+
+## Ce qui n'est pas testé
+
+L'installation est testée sous Linux, sur des processeurs de PC classiques (x86-64). Chaque changement du code installe toute la stack sur une machine neuve, relance l'installateur avec d'autres réponses, et contrôle chaque liaison. Ceci n'a pas été essayé :
+
+- macOS, et Windows avec WSL 2
+- l'installation automatique de Docker
+- une vraie clé Proton VPN (une mauvaise clé bloque bien les téléchargements, comme prévu)
+- la vidéo sur une puce graphique AMD
+- les ordinateurs ARM, comme un Raspberry Pi
+- les distributions Linux avec SELinux, comme Fedora
+- Safari et l'iPhone
+
+Si tu en essaies un, [dis-moi comment ça s'est passé](https://github.com/Joopinhontas/homelab-platform/issues).
 
 ## Un mot sur la légalité
 
 Cette stack est un outil neutre, comme un navigateur. Tu es responsable de ce que tu télécharges et partages. Utilise des sources et des contenus que tu as le droit d'obtenir dans ton pays. Un VPN protège ta vie privée, il ne rend pas légal ce qui ne l'est pas.
 
+## Aller plus loin
+
+Ce dépôt montre aussi comment j'exploite une plateforme self-hosted, avec Terraform, Ansible, monitoring et tests automatiques : voir [la plateforme complète](docs/platform.fr.md). Le [journal des versions](CHANGELOG.md) dit ce que chaque version apporte.
+
+## Merci
+
+Ce projet ne fait que relier le travail des autres :
+[Jellyfin](https://github.com/jellyfin/jellyfin),
+[Seerr](https://github.com/seerr-team/seerr),
+[Radarr](https://github.com/Radarr/Radarr),
+[Sonarr](https://github.com/Sonarr/Sonarr),
+[Prowlarr](https://github.com/Prowlarr/Prowlarr),
+[qBittorrent](https://github.com/qbittorrent/qBittorrent),
+[Bazarr](https://github.com/morpheus65535/bazarr),
+[Recyclarr](https://github.com/recyclarr/recyclarr),
+[Unpackerr](https://github.com/Unpackerr/unpackerr),
+[FlareSolverr](https://github.com/FlareSolverr/FlareSolverr),
+[Gluetun](https://github.com/qdm12/gluetun),
+[Kavita](https://github.com/Kareadita/Kavita),
+[Audiobookshelf](https://github.com/advplyr/audiobookshelf),
+[Lidarr](https://github.com/Lidarr/Lidarr),
+[Navidrome](https://github.com/navidrome/navidrome),
+[Portainer](https://github.com/portainer/portainer),
+[ElegantFin](https://github.com/lscambo13/ElegantFin),
+les images de [LinuxServer.io](https://www.linuxserver.io) et les [TRaSH Guides](https://trash-guides.info).
+Aucun n'est affilié à ce dépôt.
+
 ## Licence
 
-MIT, voir [LICENSE](LICENSE).
+[MIT](LICENSE), par [Joopin's Lab](https://joopinslab.com). Chaque application garde sa propre licence. La police Archivo des pages est sous [licence SIL Open Font](setup/web/archivo-license.txt).

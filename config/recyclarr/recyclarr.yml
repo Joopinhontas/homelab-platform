@@ -1,89 +1,93 @@
-# ============================================================
-# Recyclarr — Sync TRaSH Guides vers Sonarr & Radarr
-# Doc : https://recyclarr.dev/wiki/yaml/config-reference/
-# ============================================================
+# Quality settings applied to Radarr and Sonarr every night by Recyclarr.
+# Source: the TRaSH Guides (https://trash-guides.info), with size limits added
+# so that a single movie cannot fill the disk.
+#
+# Sizes are in MB per minute of video:
+#   1080p:  130 at most, about 15 GB for a 2 hour movie
+#   4K:     200 at most, about 24 GB for a 2 hour movie
+#
+# Change a value here, then: docker compose exec recyclarr recyclarr sync
+# Radarr and Sonarr are overwritten by this file, so change it here, not there.
 
-sonarr:
-  main-sonarr:
-    base_url: http://sonarr:8989
-    api_key: METS_TA_CLE_API_ICI
+radarr:
+  movies:
+    base_url: http://radarr:7878
+    api_key: !env_var RADARR_API_KEY
+
+    quality_definition:
+      type: movie
+      qualities:
+        - name: Bluray-2160p
+          max: 200
+          preferred: 195
+        - name: WEBDL-2160p
+          max: 200
+          preferred: 195
+        - name: WEBRip-2160p
+          max: 200
+          preferred: 195
+        - name: Remux-1080p
+          max: 130
+          preferred: 100
+        - name: Bluray-1080p
+          max: 130
+          preferred: 100
+        - name: WEBDL-1080p
+          max: 130
+          preferred: 100
+        - name: WEBRip-1080p
+          max: 130
+          preferred: 100
+        - name: HDTV-1080p
+          max: 130
+          preferred: 100
+        - name: Bluray-720p
+          max: 130
+          preferred: 100
+        - name: WEBDL-720p
+          max: 130
+          preferred: 100
+        - name: WEBRip-720p
+          max: 130
+          preferred: 100
 
     quality_profiles:
-      - name: WEB-1080p
-        reset_unmatched_scores:
-          enabled: true
+      # Up to 1080p. The right choice for most screens and disks.
+      - name: HD 1080p
         upgrade:
           allowed: true
-          until_quality: WEB 2160p
-          until_score: 10000
-        min_format_score: 0
+          until_quality: Bluray-1080p
+          until_score: 15000
+        # Below this score a release is refused (unwanted ones are at -10000).
+        min_format_score: -100
         quality_sort: top
         qualities:
-          - name: WEB 2160p
-            qualities:
-              - WEBDL-2160p
-              - WEBRip-2160p
+          - name: Bluray-1080p
           - name: WEB 1080p
             qualities:
               - WEBDL-1080p
               - WEBRip-1080p
           - name: HDTV-1080p
+          - name: Bluray-720p
           - name: WEB 720p
             qualities:
               - WEBDL-720p
               - WEBRip-720p
-          - name: HDTV-720p
 
-    custom_formats:
-      # ---- Indésirables (score -10000) ----
-      - trash_ids:
-          - 85c61753df5da1fb2aab6f2a47426b09  # BR-DISK
-          - 9c11cd3f07101cdba90a2d81cf0e56b4  # LQ
-          - 2016d1676f5ee13a5b7257ff86ac9a93  # SDR
-          - 82d40da2bc6923f41e14394075dd4b03  # No-RlsGroup
-          - e1a997ddb54e3ecbfe06341ad323c458  # Obfuscated
-          - 06d66ab109d4d2eddb2794d21526d140  # Retags
-          - 9b27ab6498ec0f31a3353992e19434ca  # DV (w/o HDR fallback)
-        assign_scores_to:
-          - name: WEB-1080p
-            score: -10000
-
-      # ---- Groupes de qualité WEB ----
-      - trash_ids:
-          - e6258996055b9fbab7e9cb2f75819294  # WEB Tier 01
-          - 58790d4e2fdcd9733aa7ae68ba2bb503  # WEB Tier 02
-          - d84935abd3f8556dcd51d4f27e22d0a6  # WEB Tier 03
-        assign_scores_to:
-          - name: WEB-1080p
-
-      # ---- HDR ----
-      - trash_ids:
-          - 505d871304820ba7106b693be6fe4a9e  # HDR
-          - 0c4b99df9206d2cfac3c05ab897dd62a  # HDR10+ Boost
-          - 7c3a61a9c6cb04f52f1544be6d44a026  # DV Boost
-        assign_scores_to:
-          - name: WEB-1080p
-
-radarr:
-  main-radarr:
-    base_url: http://radarr:7878
-    api_key: METS_TA_CLE_API_ICI
-
-    quality_definition:
-      type: movie
-
-    quality_profiles:
-      - name: HD Bluray + WEB
-        reset_unmatched_scores:
-          enabled: true
+      # 4K when it exists, 1080p otherwise. The untouched 4K disc copies (60 GB and up)
+      # are off. They stay at the top of the list on purpose: removed, they would rank
+      # last and Radarr would replace the ones you already own.
+      - name: Ultra HD 4K
         upgrade:
           allowed: true
-          until_quality: Remux-2160p
-          until_score: 10000
-        min_format_score: 0
+          until_quality: Bluray-2160p
+          until_score: 15000
+        # Below this score a release is refused (unwanted ones are at -10000).
+        min_format_score: -100
         quality_sort: top
         qualities:
           - name: Remux-2160p
+            enabled: false
           - name: Bluray-2160p
           - name: WEB 2160p
             qualities:
@@ -103,7 +107,7 @@ radarr:
               - WEBRip-720p
 
     custom_formats:
-      # ---- Indésirables (score -10000) ----
+      # ---- Never wanted ----
       - trash_ids:
           - ed38b889b31be83fda192888e2286d83  # BR-DISK
           - 90a6f9a284dff5103f6346090e6280c8  # LQ
@@ -113,37 +117,57 @@ radarr:
           - bfd8eb01832d646a0a89c4deb46f8564  # Upscaled
           - 923b6abef9b17f937fab56cfcf89e1f1  # DV (w/o HDR fallback)
         assign_scores_to:
-          - name: HD Bluray + WEB
+          - name: HD 1080p
+            score: -10000
+          - name: Ultra HD 4K
             score: -10000
 
-      # ---- Groupes Remux ----
+      # ---- Trusted groups: Blu-ray 1080p ----
+      - trash_ids:
+          - ed27ebfef2f323e964fb1f61391bcb35  # HD Bluray Tier 01
+          - c20c8647f2746a1f4c4262b0fbbeeeae  # HD Bluray Tier 02
+          - 5608c71bcebba0a5e666223bae8c9227  # HD Bluray Tier 03
+        assign_scores_to:
+          - name: HD 1080p
+          - name: Ultra HD 4K
+
+      # ---- Trusted groups: web releases ----
+      - trash_ids:
+          - c20f169ef63c5f40c2def54abaf4438e  # WEB Tier 01
+          - 403816d65392c79236dcb6dd591aeda4  # WEB Tier 02
+          - af94e0fe497124d1f9ce732069ec8c3b  # WEB Tier 03
+        assign_scores_to:
+          - name: HD 1080p
+          - name: Ultra HD 4K
+
+      # ---- Trusted groups: untouched disc copies ----
       - trash_ids:
           - 3a3ff47579026e76d6504ebea39390de  # Remux Tier 01
           - 9f98181fe5a3fbeb0cc29340da2a468a  # Remux Tier 02
           - 8baaf0b3142bf4d94c42a724f034e27a  # Remux Tier 03
         assign_scores_to:
-          - name: HD Bluray + WEB
+          - name: Ultra HD 4K
 
-      # ---- Groupes UHD Bluray ----
+      # ---- Trusted groups: Blu-ray 4K ----
       - trash_ids:
           - 4d74ac4c4db0b64bff6ce0cffef99bf0  # UHD Bluray Tier 01
           - a58f517a70193f8e578056642178419d  # UHD Bluray Tier 02
           - e71939fae578037e7aed3ee219bbe7c1  # UHD Bluray Tier 03
         assign_scores_to:
-          - name: HD Bluray + WEB
+          - name: Ultra HD 4K
 
-      # ---- HDR ----
+      # ---- HDR (4K only) ----
       - trash_ids:
           - 493b6d1dbec3c3364c59d7607f7e3405  # HDR
           - caa37d0df9c348912df1fb1d88f9273a  # HDR10+ Boost
           - b337d6812e06c200ec9a2d3cfa9d20a7  # DV Boost
           - f700d29429c023a5734505e77daeaea7  # DV (Disk)
         assign_scores_to:
-          - name: HD Bluray + WEB
+          - name: Ultra HD 4K
 
-      # ---- Audio ----
+      # ---- Sound (4K only: it weighs several GB per movie) ----
       - trash_ids:
-          - 496f355514737f7d83bf7aa4d24f8169  # TrueHD Atmos
+          - 496f355514737f7d83bf7aa4d24f8169  # TrueHD ATMOS
           - 2f22d89048b01681dde8afe203bf2e95  # DTS X
           - 417804f7f2c4308c1f4c5d380d4c4475  # ATMOS (undefined)
           - 1af239278386be2919e1bcee0bde047e  # DD+ ATMOS
@@ -158,4 +182,124 @@ radarr:
           - 240770601cc226190c367ef59aba7463  # AAC
           - c2998bd0d90ed5621d8df281e839436e  # DD
         assign_scores_to:
-          - name: HD Bluray + WEB
+          - name: Ultra HD 4K
+
+sonarr:
+  shows:
+    base_url: http://sonarr:8989
+    api_key: !env_var SONARR_API_KEY
+
+    quality_definition:
+      type: series
+      qualities:
+        - name: Bluray-2160p
+          max: 200
+          preferred: 195
+        - name: WEBDL-2160p
+          max: 200
+          preferred: 195
+        - name: WEBRip-2160p
+          max: 200
+          preferred: 195
+        - name: HDTV-2160p
+          max: 200
+          preferred: 195
+        - name: Bluray-1080p Remux
+          max: 130
+          preferred: 100
+        - name: Bluray-1080p
+          max: 130
+          preferred: 100
+        - name: WEBDL-1080p
+          max: 130
+          preferred: 100
+        - name: WEBRip-1080p
+          max: 130
+          preferred: 100
+        - name: HDTV-1080p
+          max: 130
+          preferred: 100
+
+    quality_profiles:
+      # Up to 1080p. The right choice for most screens and disks.
+      - name: HD 1080p
+        upgrade:
+          allowed: true
+          until_quality: WEB 1080p
+          until_score: 15000
+        # Below this score a release is refused (unwanted ones are at -10000).
+        min_format_score: -100
+        quality_sort: top
+        qualities:
+          - name: WEB 1080p
+            qualities:
+              - WEBDL-1080p
+              - WEBRip-1080p
+          - name: Bluray-1080p
+          - name: HDTV-1080p
+          - name: WEB 720p
+            qualities:
+              - WEBDL-720p
+              - WEBRip-720p
+          - name: Bluray-720p
+          - name: HDTV-720p
+
+      # 4K when it exists, 1080p otherwise.
+      - name: Ultra HD 4K
+        upgrade:
+          allowed: true
+          until_quality: WEB 2160p
+          until_score: 15000
+        # Below this score a release is refused (unwanted ones are at -10000).
+        min_format_score: -100
+        quality_sort: top
+        qualities:
+          - name: WEB 2160p
+            qualities:
+              - WEBDL-2160p
+              - WEBRip-2160p
+          - name: Bluray-2160p
+          - name: WEB 1080p
+            qualities:
+              - WEBDL-1080p
+              - WEBRip-1080p
+          - name: Bluray-1080p
+          - name: HDTV-1080p
+          - name: WEB 720p
+            qualities:
+              - WEBDL-720p
+              - WEBRip-720p
+          - name: Bluray-720p
+          - name: HDTV-720p
+
+    custom_formats:
+      # ---- Never wanted ----
+      - trash_ids:
+          - 85c61753df5da1fb2aab6f2a47426b09  # BR-DISK
+          - 9c11cd3f07101cdba90a2d81cf0e56b4  # LQ
+          - 82d40da2bc6923f41e14394075dd4b03  # No-RlsGroup
+          - e1a997ddb54e3ecbfe06341ad323c458  # Obfuscated
+          - 06d66ab109d4d2eddb2794d21526d140  # Retags
+          - 9b27ab6498ec0f31a3353992e19434ca  # DV (w/o HDR fallback)
+        assign_scores_to:
+          - name: HD 1080p
+            score: -10000
+          - name: Ultra HD 4K
+            score: -10000
+
+      # ---- Trusted groups: web releases ----
+      - trash_ids:
+          - e6258996055b9fbab7e9cb2f75819294  # WEB Tier 01
+          - 58790d4e2fdcd9733aa7ae68ba2bb503  # WEB Tier 02
+          - d84935abd3f8556dcd51d4f27e22d0a6  # WEB Tier 03
+        assign_scores_to:
+          - name: HD 1080p
+          - name: Ultra HD 4K
+
+      # ---- HDR (4K only) ----
+      - trash_ids:
+          - 505d871304820ba7106b693be6fe4a9e  # HDR
+          - 0c4b99df9206d2cfac3c05ab897dd62a  # HDR10+ Boost
+          - 7c3a61a9c6cb04f52f1544be6d44a026  # DV Boost
+        assign_scores_to:
+          - name: Ultra HD 4K

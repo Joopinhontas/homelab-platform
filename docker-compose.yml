@@ -1,146 +1,418 @@
 name: arr-stack
 
-# Complete, ready-to-run media stack.
-# You request a movie or a show, the stack downloads it, organizes it,
-# and Jellyfin serves it to you like a personal Netflix.
+# Complete media stack: you request a movie or a show, the stack downloads it,
+# files it, finds subtitles, and Jellyfin plays it.
 #
-# Start it: docker compose up -d
-# To add a VPN later: see docker-compose.vpn.yml and the README.
+# Do not start this file by hand the first time. Run ./install.sh: it writes
+# the settings (.env), starts everything and connects the apps together.
+# Afterwards, the usual commands work: docker compose up -d, stop, logs...
+#
+# An app with a "profiles" line is optional. The ones you chose are listed in
+# COMPOSE_PROFILES, in .env.
+
+x-common: &common
+  restart: unless-stopped
+  # Keeps container logs from slowly filling the disk.
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-user: &user
+  PUID: ${PUID:-1000}
+  PGID: ${PGID:-1000}
+  TZ: ${TZ:-Etc/UTC}
+  UMASK: "002"
 
 services:
   # ---- Torrent client ----
   qbittorrent:
+    <<: *common
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
     environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
-      - WEBUI_PORT=8080
+      <<: *user
+      WEBUI_PORT: ${QBITTORRENT_PORT:-8080}
+      TORRENTING_PORT: ${TORRENT_PORT:-6881}
     volumes:
       - ./config/qbittorrent:/config
-      - ./data/torrents:/data/torrents
+      - ${DATA_DIR:-./data}:/data
     ports:
-      - 8080:8080
-      - 6881:6881
-      - 6881:6881/udp
-    restart: unless-stopped
+      # Same number on both sides: qBittorrent rejects requests otherwise.
+      - ${QBITTORRENT_PORT:-8080}:${QBITTORRENT_PORT:-8080}
+      - ${TORRENT_PORT:-6881}:${TORRENT_PORT:-6881}
+      - ${TORRENT_PORT:-6881}:${TORRENT_PORT:-6881}/udp
 
-  # ---- Indexers (torrent search engines) ----
+  # ---- Indexers (where Radarr and Sonarr search) ----
   prowlarr:
+    <<: *common
     image: lscr.io/linuxserver/prowlarr:latest
     container_name: prowlarr
     environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
+      <<: *user
+      PROWLARR__AUTH__APIKEY: ${PROWLARR_API_KEY:?Run ./install.sh first}
     volumes:
       - ./config/prowlarr:/config
     ports:
-      - 9696:9696
-    restart: unless-stopped
+      - ${PROWLARR_PORT:-9696}:9696
 
-  # ---- Gets past the Cloudflare protection some indexers use ----
+  # ---- Gets past the Cloudflare page of some indexers ----
+  # It has no login, so it is reachable by the other containers only.
   flaresolverr:
+    <<: *common
+    profiles: [flaresolverr]
     image: ghcr.io/flaresolverr/flaresolverr:latest
     container_name: flaresolverr
     environment:
-      - TZ=${TZ}
-    ports:
-      - 8191:8191
-    restart: unless-stopped
+      TZ: ${TZ:-Etc/UTC}
 
   # ---- Movies ----
   radarr:
+    <<: *common
     image: lscr.io/linuxserver/radarr:latest
     container_name: radarr
     environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
+      <<: *user
+      RADARR__AUTH__APIKEY: ${RADARR_API_KEY:?Run ./install.sh first}
     volumes:
       - ./config/radarr:/config
-      - ./data:/data
+      # One single mount for downloads and library: this is what makes
+      # hardlinks possible (no copy, no space used twice). Do not split it.
+      # Every app uses the same /data, so a path means the same everywhere.
+      - ${DATA_DIR:-./data}:/data
     ports:
-      - 7878:7878
-    restart: unless-stopped
+      - ${RADARR_PORT:-7878}:7878
 
   # ---- TV shows ----
   sonarr:
+    <<: *common
     image: lscr.io/linuxserver/sonarr:latest
     container_name: sonarr
     environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
+      <<: *user
+      SONARR__AUTH__APIKEY: ${SONARR_API_KEY:?Run ./install.sh first}
     volumes:
       - ./config/sonarr:/config
-      - ./data:/data
+      - ${DATA_DIR:-./data}:/data
     ports:
-      - 8989:8989
-    restart: unless-stopped
+      - ${SONARR_PORT:-8989}:8989
 
-  # ---- Automatic subtitles ----
+  # ---- Subtitles ----
   bazarr:
+    <<: *common
+    profiles: [bazarr]
     image: lscr.io/linuxserver/bazarr:latest
     container_name: bazarr
     environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
+      <<: *user
     volumes:
       - ./config/bazarr:/config
-      - ./data/media:/data/media
+      - ${DATA_DIR:-./data}:/data
     ports:
-      - 6767:6767
-    restart: unless-stopped
+      - ${BAZARR_PORT:-6767}:6767
 
-  # ---- Media player / server ----
+  # ---- Player ----
   jellyfin:
+    <<: *common
     image: lscr.io/linuxserver/jellyfin:latest
     container_name: jellyfin
     environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
+      <<: *user
     volumes:
       - ./config/jellyfin:/config
-      - ./data/media:/data/media
+      - ${DATA_DIR:-./data}:/data
     ports:
-      - 8096:8096
-    restart: unless-stopped
+      - ${JELLYFIN_PORT:-8096}:8096
 
-  # ---- Request interface (ties Jellyfin, Radarr and Sonarr together) ----
-  jellyseerr:
-    image: fallenbagel/jellyseerr:latest
-    container_name: jellyseerr
+  # ---- Requests: the page you and your family use ----
+  seerr:
+    <<: *common
+    image: ghcr.io/seerr-team/seerr:latest
+    container_name: seerr
+    init: true
+    user: ${PUID:-1000}:${PGID:-1000}
     environment:
-      - TZ=${TZ}
+      TZ: ${TZ:-Etc/UTC}
     volumes:
-      - ./config/jellyseerr:/app/config
+      - ./config/seerr:/app/config
     ports:
-      - 5055:5055
-    restart: unless-stopped
+      - ${SEERR_PORT:-5055}:5055
 
-  # ---- Syncs clean quality profiles into Radarr and Sonarr ----
+  # ---- Keeps the quality profiles in line with the TRaSH Guides (every night) ----
   recyclarr:
-    image: ghcr.io/recyclarr/recyclarr:latest
+    <<: *common
+    profiles: [recyclarr]
+    image: ghcr.io/recyclarr/recyclarr:9
     container_name: recyclarr
+    user: ${PUID:-1000}:${PGID:-1000}
     environment:
-      - TZ=${TZ}
+      TZ: ${TZ:-Etc/UTC}
+      RECYCLARR_API_KEY: ${RECYCLARR_API_KEY:?Run ./install.sh first}
+      RADARR_API_KEY: ${RADARR_API_KEY}
+      SONARR_API_KEY: ${SONARR_API_KEY}
+      # Give up a download that stalls, instead of waiting for it for ever.
+      GIT_HTTP_LOW_SPEED_LIMIT: 1000
+      GIT_HTTP_LOW_SPEED_TIME: 20
     volumes:
       - ./config/recyclarr:/config
-    restart: unless-stopped
 
-  # ---- Extracts archived downloads so Radarr/Sonarr can import them ----
+  # ---- Unpacks archived downloads so Radarr and Sonarr can import them ----
   unpackerr:
+    <<: *common
+    profiles: [unpackerr]
     image: golift/unpackerr:latest
     container_name: unpackerr
+    user: ${PUID:-1000}:${PGID:-1000}
     environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
+      TZ: ${TZ:-Etc/UTC}
+      UN_RADARR_0_URL: http://radarr:7878
+      UN_RADARR_0_API_KEY: ${RADARR_API_KEY}
+      UN_RADARR_0_PATHS_0: ${DOWNLOADS_PATH:-/data/torrents}
+      UN_SONARR_0_URL: http://sonarr:8989
+      UN_SONARR_0_API_KEY: ${SONARR_API_KEY}
+      UN_SONARR_0_PATHS_0: ${DOWNLOADS_PATH:-/data/torrents}
     volumes:
-      - ./config/unpackerr:/config
-      - ./data:/data
-    restart: unless-stopped
+      - ${DATA_DIR:-./data}:/data
+
+  # ---- Dashboard: shortcuts, cheat sheet and guides ----
+  # The one address to bookmark. It cannot touch Docker or your files: it only
+  # knows what is listed below. The keys are shown after a Jellyfin
+  # administrator signs in, and your password is not stored anywhere.
+  dashboard:
+    <<: *common
+    image: python:3-alpine
+    container_name: dashboard
+    command: python /app/dashboard.py
+    user: ${PUID:-1000}:${PGID:-1000}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      PYTHONDONTWRITEBYTECODE: "1"
+      LAN_IP: ${LAN_IP:-}
+      # Other names allowed to open the page, for example media.home
+      DASHBOARD_HOSTS: ${DASHBOARD_HOSTS:-}
+      PROJECT_DIR: ${PROJECT_DIR:-}
+      SETUP_LANG: ${SETUP_LANG:-en}
+      SETUP_USERNAME: ${SETUP_USERNAME:-}
+      COMPOSE_FILES: ${COMPOSE_FILE:-}
+      VPN_COUNTRY: ${VPN_COUNTRY:-}
+      DATA_DIR: ${DATA_DIR:-}
+      MOVIES_DIR: ${MOVIES_DIR:-}
+      SHOWS_DIR: ${SHOWS_DIR:-}
+      DOWNLOADS_DIR: ${DOWNLOADS_DIR:-}
+      MOVIES_PATH: ${MOVIES_PATH:-/data/media/movies}
+      SHOWS_PATH: ${SHOWS_PATH:-/data/media/tv-shows}
+      DOWNLOADS_PATH: ${DOWNLOADS_PATH:-/data/torrents}
+      SEERR_PORT: ${SEERR_PORT:-5055}
+      JELLYFIN_PORT: ${JELLYFIN_PORT:-8096}
+      PROWLARR_PORT: ${PROWLARR_PORT:-9696}
+      RADARR_PORT: ${RADARR_PORT:-7878}
+      SONARR_PORT: ${SONARR_PORT:-8989}
+      BAZARR_PORT: ${BAZARR_PORT:-6767}
+      QBITTORRENT_PORT: ${QBITTORRENT_PORT:-8080}
+      TORRENT_PORT: ${TORRENT_PORT:-6881}
+      DASHBOARD_PORT: ${DASHBOARD_PORT:-8090}
+      RADARR_API_KEY: ${RADARR_API_KEY}
+      SONARR_API_KEY: ${SONARR_API_KEY}
+      PROWLARR_API_KEY: ${PROWLARR_API_KEY}
+      BAZARR_API_KEY: ${BAZARR_API_KEY:-}
+      SETUP_AUDIO: ${SETUP_AUDIO:-original}
+      SETUP_QUALITY: ${SETUP_QUALITY:-1080p}
+      # Options. The page learns which ones are on from ./state/shown.
+      LIRE_PORT: ${LIRE_PORT:-8160}
+      KAVITA_PORT: ${KAVITA_PORT:-5000}
+      AUDIOBOOKSHELF_PORT: ${AUDIOBOOKSHELF_PORT:-13378}
+      LIDARR_PORT: ${LIDARR_PORT:-8686}
+      NAVIDROME_PORT: ${NAVIDROME_PORT:-4533}
+      PORTAINER_PORT: ${PORTAINER_PORT:-9000}
+      LIDARR_API_KEY: ${LIDARR_API_KEY:-}
+      PORTAINER_TOKEN: ${PORTAINER_TOKEN:-}
+      STATE_DIR: /state
+    volumes:
+      - ./setup:/app:ro
+      # Leaves its requests to the keeper in one, reads the results in the other.
+      - ./state/inbox:/state/inbox
+      - ./state/shown:/state/shown:ro
+    ports:
+      - ${DASHBOARD_PORT:-8090}:8000
+
+  # ---- Keeper: updates, backups and upkeep tasks ----
+  # The only service that may talk to Docker, which makes it as powerful as the
+  # administrator of this computer (see SECURITY.md). So it has no port and no
+  # page: it only runs what is on a fixed list. ./install.sh can turn it off.
+  keeper:
+    <<: *common
+    profiles: [keeper]
+    image: python:3-alpine
+    container_name: keeper
+    command: python /app/keeper.py
+    init: true
+    user: ${PUID:-1000}:${PGID:-1000}
+    group_add:
+      - ${DOCKER_GID:-0}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      PYTHONDONTWRITEBYTECODE: "1"
+      PROJECT_DIR: ${PROJECT_DIR:-/project}
+      QBITTORRENT_PORT: ${QBITTORRENT_PORT:-8080}
+    volumes:
+      - ./setup:/app:ro
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+      # Same path on both sides, so that Docker finds the files it is told about.
+      - ${PROJECT_DIR:-/project}:${PROJECT_DIR:-/project}:ro
+      - ${PROJECT_DIR:-/project}/state:${PROJECT_DIR:-/project}/state
+
+  # ---- Options: nothing below starts unless you turn it on ----
+  # Their files go in the "media" folder, next to the movies: manga, comics,
+  # books, audiobooks, podcasts and music.
+
+  # Ask for manga, comics and books. Same idea as Seerr.
+  lire:
+    <<: *common
+    profiles: [reading]
+    image: ghcr.io/joopinhontas/lire:3.3.0
+    container_name: lire
+    user: ${PUID:-1000}:${PGID:-1000}
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      RELEASE_LANG: ${SETUP_LANG:-en}
+      # A first login that nobody knows: yours takes its place (setup/lire_login.py).
+      LIRE_ADMIN: setup
+      LIRE_PASSWORD: ${LIRE_PASSWORD:-}
+      SESSION_SECRET: ${LIRE_SECRET:-}
+      PROWLARR_URL: http://prowlarr:9696
+      PROWLARR_API_KEY: ${PROWLARR_API_KEY}
+      KAVITA_URL: http://kavita:5000
+      MANGA_SAVE_ROOT: /data/media/manga
+      COMICS_SAVE_ROOT: /data/media/comics
+      KAVITA_MANGA_ROOT: /library/manga
+      KAVITA_COMICS_ROOT: /library/comics
+      BOOKS_SAVE_ROOT: /data/media/books
+      MAGAZINES_SAVE_ROOT: /data/media/magazines
+      KAVITA_BOOKS_ROOT: /library/books
+      # Where the "read" buttons send your browser.
+      KAVITA_PUBLIC_URL: http://${LAN_IP:-localhost}:${KAVITA_PORT:-5000}
+    volumes:
+      - ./config/lire:/state
+      - ${DATA_DIR:-./data}/media/manga:/library/manga
+      - ${DATA_DIR:-./data}/media/comics:/library/comics
+      - ${DATA_DIR:-./data}/media/books:/library/books
+    ports:
+      - ${LIRE_PORT:-8160}:8160
+
+  # Reads them.
+  kavita:
+    <<: *common
+    profiles: [reading]
+    image: lscr.io/linuxserver/kavita:latest
+    container_name: kavita
+    environment:
+      <<: *user
+    volumes:
+      - ./config/kavita:/config
+      - ${DATA_DIR:-./data}/media/manga:/library/manga
+      - ${DATA_DIR:-./data}/media/comics:/library/comics
+      - ${DATA_DIR:-./data}/media/books:/library/books
+    ports:
+      - ${KAVITA_PORT:-5000}:5000
+
+  # Audiobooks and podcasts.
+  audiobookshelf:
+    <<: *common
+    profiles: [audiobookshelf]
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    container_name: audiobookshelf
+    user: ${PUID:-1000}:${PGID:-1000}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      PORT: "8000"
+    volumes:
+      - ./config/audiobookshelf/config:/config
+      - ./config/audiobookshelf/metadata:/metadata
+      - ${DATA_DIR:-./data}/media/audiobooks:/audiobooks
+      - ${DATA_DIR:-./data}/media/podcasts:/podcasts
+    ports:
+      - ${AUDIOBOOKSHELF_PORT:-13378}:8000
+
+  # Finds and sorts music, like Radarr does with movies.
+  lidarr:
+    <<: *common
+    profiles: [music]
+    image: lscr.io/linuxserver/lidarr:latest
+    container_name: lidarr
+    environment:
+      <<: *user
+      LIDARR__AUTH__APIKEY: ${LIDARR_API_KEY:-}
+    volumes:
+      - ./config/lidarr:/config
+      - ${DATA_DIR:-./data}:/data
+    ports:
+      - ${LIDARR_PORT:-8686}:8686
+
+  # Plays it.
+  navidrome:
+    <<: *common
+    profiles: [music]
+    image: deluan/navidrome:latest
+    container_name: navidrome
+    user: ${PUID:-1000}:${PGID:-1000}
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      ND_DEFAULTLANGUAGE: ${SETUP_LANG:-en}
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"
+    volumes:
+      - ./config/navidrome:/data
+      - ${DATA_DIR:-./data}/media/music:/music:ro
+    ports:
+      - ${NAVIDROME_PORT:-4533}:4533
+
+  # A page to look at the containers. It holds the Docker socket too: whoever
+  # signs in there controls this computer (see SECURITY.md).
+  portainer:
+    <<: *common
+    profiles: [portainer]
+    image: portainer/portainer-ce:lts
+    container_name: portainer
+    user: ${PUID:-1000}:${PGID:-1000}
+    group_add:
+      - ${DOCKER_GID:-0}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # Only who knows it can create the first account: nobody gets there before you.
+      PORTAINER_SETUP_TOKEN: ${PORTAINER_TOKEN:-}
+    volumes:
+      - ./config/portainer:/data
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+    ports:
+      - ${PORTAINER_PORT:-9000}:9000

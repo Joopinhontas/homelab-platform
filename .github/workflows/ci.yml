@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   terraform:
@@ -35,6 +39,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose -f docker-compose.monitoring.yml config -q
+      - name: Media stack, alone then with every option
+        env:
+          PROWLARR_API_KEY: test
+          RADARR_API_KEY: test
+          SONARR_API_KEY: test
+          RECYCLARR_API_KEY: test
+          WIREGUARD_PRIVATE_KEY: test
+          MOVIES_DIR: /tmp/movies
+          SHOWS_DIR: /tmp/shows
+          DOWNLOADS_DIR: /tmp/downloads
+          DATA_DIR: /tmp/data
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.vpn.yml -f docker-compose.gpu.yml config -q
+          docker compose --profile '*' -f docker-compose.yml -f docker-compose.folders.yml -f docker-compose.vpn.yml config -q
 
   shellcheck:
     runs-on: ubuntu-latest
@@ -43,3 +62,50 @@ jobs:
       - uses: ludeeus/action-shellcheck@master
         with:
           scandir: ./scripts
+      - run: shellcheck install.sh setup/tests/e2e.sh
+
+  assistant:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s setup/tests -v
+      - run: for file in setup/web/*.js; do node --check "$file"; done
+      - run: scripts/pack.sh /tmp/dist
+
+  # Installs the media stack for real, twice, and checks every connection.
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ARR_USERNAME: alex
+      ARR_PASSWORD: Pop"corn $1 %=
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fresh installation
+        run: ./install.sh --yes --lang en
+      - run: setup/tests/e2e.sh
+      - name: Run again with other answers
+        env:
+          ARR_AUDIO: french
+          ARR_QUALITY: 4k
+        run: ./install.sh --yes --lang fr
+      - run: setup/tests/e2e.sh
+      - name: Another installation, with three folders on two disks
+        env:
+          ARR_MOVIES_DIR: /srv/own/movies
+          ARR_SHOWS_DIR: /srv/own/shows
+          ARR_DOWNLOADS_DIR: /srv/second-disk/downloads
+          HARDLINKS: "no"
+        run: |
+          docker compose --profile '*' down
+          sudo mkdir -p /srv/own /srv/second-disk
+          sudo mount -t tmpfs -o size=1g second-disk /srv/second-disk
+          sudo chown "$USER" /srv/own /srv/second-disk
+          mkdir -p /tmp/second /srv/own/movies /srv/own/shows /srv/second-disk/downloads
+          git archive HEAD | tar x -C /tmp/second
+          cd /tmp/second
+          ./install.sh --yes --lang en
+          setup/tests/e2e.sh
+      - name: Logs
+        if: failure()
+        run: docker ps -a && docker compose logs --tail 40

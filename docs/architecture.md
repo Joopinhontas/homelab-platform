@@ -37,7 +37,7 @@ Two layers, on purpose:
 
 Admin surfaces (Traefik dashboard, Grafana, Portainer if you add it) are
 never bound to `0.0.0.0`. Bind them to your LAN/VPN interface, put them
-behind Traefik with an auth middleware, or both — the compose files in this
+behind Traefik with an auth middleware, or both: the compose files in this
 repo default to localhost-friendly ports for testing, tighten them before
 you expose the host.
 
@@ -45,7 +45,7 @@ you expose the host.
 
 This repo is meant to be cloned and actually run, not just read. Pointing
 Terraform at the Docker provider means `terraform apply` produces a real,
-inspectable result on any machine with Docker — no cloud account, no
+inspectable result on any machine with Docker: no cloud account, no
 billing, no secrets to redact before pushing this publicly. The same HCL
 patterns (resources, variables, state, plan/apply) carry over directly to
 AWS/GCP/Azure providers if you fork this for a real cloud target.
