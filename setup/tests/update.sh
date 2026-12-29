@@ -7,28 +7,32 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 from="${1:?older version}"
-work="$(mktemp -d)"
+work="$(mktemp -d "$HOME/update-test.XXXXXX")"  # the installer refuses /tmp
 old="$work/old" next=99.0.0
 [ -z "$(docker ps -aq --filter name='^dashboard$')" ] || { echo "The stack is already here: nothing was touched." >&2; exit 1; }
 trap 'docker rm -f releases >/dev/null 2>&1 || true' EXIT
 
 echo "== Version $from, that looks for its releases on a server of this test"
-mkdir -p "$old" "$work/dl/api" "$work/dl/v$next"
-git archive "v$from" | tar x -C "$old"
-sed -i -e 's#"https://api\.github\.com/repos/[^"]*"#"http://releases:8000/api"#' -e 's#"https://github\.com/[^"]*"#"http://releases:8000"#' \
-  -e 's#parts\.scheme != "https" or parts\.hostname not in HOSTS#parts.hostname != "releases"#' "$old/setup/release.py"
-[ "$(grep -c 'releases:8000' "$old/setup/release.py")" = 2 ]
-
-git clone --quiet --no-hardlinks . "$work/new"
+mkdir -p "$old" "$work/dl/api"
+git clone --quiet --no-hardlinks . "$work/source"
+commit() { git -c user.name=test -c user.email=test@example.invalid commit --quiet -a -m test; }
 (
-  cd "$work/new"
+  cd "$work/source"
+  git checkout --quiet --detach
   echo "$next" >VERSION
-  git -c user.name=test -c user.email=test@example.invalid commit --quiet -m "test: a newer version" VERSION
+  commit
   scripts/pack.sh "$work/dl/v$next" >/dev/null
+  git checkout --quiet "v$from"
+  sed -i -e 's#"https://api\.github\.com/repos/[^"]*"#"http://releases:8000/api"#' -e 's#"https://github\.com/[^"]*"#"http://releases:8000"#' \
+    -e 's#parts\.scheme != "https" or parts\.hostname not in HOSTS#parts.hostname != "releases"#' setup/release.py
+  [ "$(grep -c 'releases:8000' setup/release.py)" = 2 ]
+  commit
+  scripts/pack.sh "$work/dl/v$from" >/dev/null
+  git archive HEAD | tar x -C "$old"
 )
 printf '{"tag_name":"v%s","body":"test"}' "$next" >"$work/dl/api/latest"
 
-(cd "$old" && ARR_TOOLS="${ARR_TOOLS:-keeper}" ./install.sh --yes --lang en)
+(cd "$old" && ./install.sh --yes --lang en)
 docker run -d --name releases --network arr-stack_default -v "$work/dl:/srv:ro" -w /srv python:3-alpine python -m http.server 8000 >/dev/null
 
 photo() { # what must come back: files of the project, choices, apps and doors
@@ -44,7 +48,8 @@ doors >"$work/doors"
 settings="$(sha256sum "$old/.env")"
 
 echo "== Update to this version"
-"$old/install.sh" --update --lang en
+"$old/install.sh" --update --lang en | tee "$work/said"
+if grep -q "files you edited" "$work/said"; then echo "FAIL it took files of the older version for yours"; exit 1; fi
 [ "$(cat "$old/VERSION")" = "$next" ] || { echo "FAIL still in version $(cat "$old/VERSION")"; exit 1; }
 diff "$work/doors" <(doors) || { echo "FAIL the update added, removed or opened something"; exit 1; }
 [ "$settings" = "$(sha256sum "$old/.env")" ] || { echo "FAIL the update changed .env"; exit 1; }
