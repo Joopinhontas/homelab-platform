@@ -288,7 +288,7 @@ class Guides(unittest.TestCase):
         with open(os.path.join(pages.WEB, "guides.js"), encoding="utf-8") as handle:
             text = handle.read()
         known = set(re.findall(r'^    id: "([a-z]+)"', text, re.M)) | {"sheet", "upkeep", "tools"}
-        self.assertEqual(len(known), 14)
+        self.assertEqual(len(known), 16)
         self.assertLessEqual(set(re.findall(r"\]\(#([a-z]+)\)", text)), known)
         self.assertLessEqual(set(re.findall(r"(?<!\$)\{([a-z]+)\}", text)), set(dashboard.APPS))
 

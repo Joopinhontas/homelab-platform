@@ -103,7 +103,8 @@ class PretendDocker:
         return self.containers.get(name)
 
     def running(self, name):
-        return bool(self.containers.get(name, {}).get("State", {}).get("Running"))
+        state = self.containers.get(name, {}).get("State", {})
+        return bool(state.get("Running") and not state.get("Restarting"))
 
     def remove(self, name):
         self.containers.pop(name, None)
@@ -373,7 +374,7 @@ class GoingBack(Folder):
         self.assertIsNone(store.load("private/job.json"))
 
     def test_an_app_that_falls_again_and_again(self):
-        engine = PretendDocker(radarr={"RestartCount": 9, "State": {"Running": False}})
+        engine = PretendDocker(radarr={"RestartCount": 9, "State": {"Running": True, "Restarting": True}})
         began = time.monotonic()
         self.assertEqual(jobs.Job("apps", {}, engine).broken(["radarr"], 300), ["radarr"])
         self.assertLess(time.monotonic() - began, 2)

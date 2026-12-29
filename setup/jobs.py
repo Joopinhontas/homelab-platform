@@ -185,7 +185,7 @@ class Job:
     def falling(self, name):
         """Docker has restarted it again and again: waiting longer is useless."""
         found = self.engine.container(name)
-        return bool(found) and found.get("RestartCount", 0) >= 8
+        return bool(found) and found.get("RestartCount", 0) >= 8 and not self.engine.running(name)
 
     def note(self, stage, **more):
         """What is written before each risky moment, to survive a power cut."""
