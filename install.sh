@@ -29,6 +29,7 @@ JOB_NAME=""
 GO=0
 FLAWS=0
 HTTPS_PART=""
+PROTECT_PART=start
 
 # The settings live in .env. A variable of the same name set in this terminal
 # would silently win over it, so forget them.
@@ -74,6 +75,13 @@ To go further (the same as in the dashboard):
                   lets it read four more of them. Add --flaws to look for the
                   known flaws of the apps too (230 MB to download, 1.9 GB of disk,
                   deleted at the end)
+  --protect       SSH with a key only, a firewall that keeps the apps for your
+                  home, and the security fixes at night. Shows the changes and
+                  asks first. Everything goes back to before if you do not run
+                  --protect --confirm from a new connection within 10 minutes.
+                  --protect --test-key only checks that your key works
+  --protect --undo
+                  put everything back, even months later
   --monitoring    add the charts, the logs and the alerts. Run it again to put
                   your password back in Grafana
   --no-monitoring remove them. The measurements are kept: add --delete to
@@ -922,7 +930,7 @@ docker_held() {
         else if ($i == "!" && $(i + 1) == "-s") i += 2
         else if ($i == "!") continue
         else if ($i == "-m" && $(i + 1) == "conntrack") i++
-        else if ($i == "--ctstate" && $(i + 1) ~ /NEW/) i++
+        else if ($i == "--ctstate" && $(i + 1) ~ /^(.*NEW.*|DNAT)$/) i++
         else if ($i == "-m" && $(i + 1) == "comment") i++
         else if ($i == "--comment") { i++; if ($i ~ /^"/) while ($i !~ /"$/ && i < NF) i++ }
         else narrow = 1
@@ -937,7 +945,7 @@ docker_held() {
 # Four things that only the administrator can read. Nothing is changed. Prints
 # one line of JSON, or nothing when the password was not given.
 admin_facts() {
-  local listening line name port ports="" system ssh=null firewall=null held=null fixes runs=false key
+  local listening line name port ports="" sockets="" system ssh=null firewall=null held=null fixes runs=false key
   system="$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '"')" || true
   case "$system" in debian | ubuntu) ;; *) return 0 ;; esac
   if [ "$(id -u)" != 0 ]; then
@@ -956,7 +964,8 @@ Nothing is changed. Ctrl+C to stop everything." >&2
   # Who can get in: the settings that really apply, all files read.
   if as_root sh -c 'command -v sshd' >/dev/null 2>&1; then
     if pgrep -x sshd >/dev/null 2>&1 || systemctl is-active --quiet ssh.socket 2>/dev/null; then runs=true; fi
-    ssh="$(as_root sh -c 'sshd -T' 2>/dev/null | awk '
+    # As a stranger from outside: the settings may differ from one person to the next.
+    ssh="$(as_root sh -c 'sshd -T -C user=nobody,host=outside,addr=203.0.113.1,laddr=192.0.2.1,lport=22' 2>/dev/null | awk '
       $1 == "passwordauthentication" || $1 == "kbdinteractiveauthentication" || $1 == "permitrootlogin" { printf ",\"%s\":\"%s\"", $1, $2; n++ }
       END { exit n != 3 }')" && ssh="{\"there\":$runs$ssh}" || ssh=null
   else
@@ -968,6 +977,10 @@ Nothing is changed. Ctrl+C to stop everything." >&2
     case "$(as_root env LC_ALL=C ufw status 2>/dev/null)" in *"Status: active"*) firewall=true ;; *) firewall=false ;; esac
   fi
   if line="$(as_root iptables -S DOCKER-USER 2>/dev/null)"; then
+    # Our own rules live in a chain of their own: read them where they are called.
+    if name="$(as_root iptables -S ARR-STACK 2>/dev/null)"; then
+      line="${line/-A DOCKER-USER -j ARR-STACK/$(sed -n 's/^-A ARR-STACK /-A DOCKER-USER /p' <<<"$name")}"
+    fi
     held="$(docker_held "$(ls /sys/class/net)" <<<"$line")"
   fi
 
@@ -975,12 +988,13 @@ Nothing is changed. Ctrl+C to stop everything." >&2
   fixes="$(LC_ALL=C apt-get -s upgrade 2>/dev/null | grep -ci '^Inst .*security')" || true
 
   # Programs open to the network, apart from SSH and the apps of Docker.
+  sockets="$(systemctl show -p Listen --value ssh.socket 2>/dev/null | sed -n 's/^\(.*:\)*\([0-9]*\) (Stream).*/\2/p' | tr '\n' ' ')" || true
   listening="$(as_root ss -Htlnp 2>/dev/null | awk '{ print $4 "\t" $6 }')" || true
   while IFS="$(printf '\t')" read -r key line; do
     case "$key" in '' | 127.* | '[::1]'* | '[::ffff:127.'*) continue ;; esac
     port="${key##*:}"
     name="$(printf '%s' "$line" | sed -n 's/^users:(("\([^"]*\)".*/\1/p' | tr -cd 'A-Za-z0-9._ -')"
-    case "$name" in docker-proxy | rootlessport | sshd) continue ;; systemd) [ "$port" != 22 ] || continue ;; esac
+    case "$name" in docker-proxy | rootlessport | sshd) continue ;; systemd) case " $sockets " in *" $port "*) continue ;; esac ;; esac
     case "$port" in '' | *[!0-9]*) continue ;; esac
     line="{\"name\":\"${name:-?}\",\"port\":$port}"
     case ",$ports," in *",$line,"*) ;; *) ports="$ports${ports:+,}$line" ;; esac
@@ -994,6 +1008,25 @@ run_checkup() {
   facts="$(admin_facts)"
   if [ "$FLAWS" = 1 ]; then flaws=true; fi
   job checkup "{\"flaws\": $flaws, \"admin\": ${facts:-null}}"
+}
+
+# ---- Protect the server ----
+
+# Only from here, never from a page. The work is in scripts/protect.sh, as administrator.
+run_protect() {
+  local account options=()
+  if [ "$(uname -s)" != Linux ] || grep -qi microsoft /proc/version 2>/dev/null; then
+    die "Cette protection est faite pour un ordinateur sous Debian ou Ubuntu. Rien n'a été changé." \
+      "This protection is made for a computer that runs Debian or Ubuntu. Nothing was changed."
+  fi
+  if [ "$(id -u)" != 0 ] && ! command -v sudo >/dev/null; then
+    die "Il manque sudo. Passe en administrateur avec « su - », puis relance la même commande." \
+      "sudo is missing. Become administrator with \"su -\", then run the same command again."
+  fi
+  account="$(id -un)"
+  if [ "$account" = root ]; then account="${SUDO_USER:-$(stat -c %U "$ROOT")}"; fi
+  [ "$YES" = 0 ] || options+=(--yes)
+  as_root bash "$ROOT/scripts/protect.sh" "$PROTECT_PART" --project "$ROOT" --account "$account" --lang "$UI_LANG" ${options[@]+"${options[@]}"}
 }
 
 # ---- Monitoring ----
@@ -1106,6 +1139,7 @@ run_job() {
       ;;
     undo) job undo ;;
     checkup) run_checkup ;;
+    protect) run_protect ;;
     monitoring) run_monitoring ;;
     https) run_https ;;
     no-https) job unhttps ;;
@@ -1143,7 +1177,13 @@ while [ $# -gt 0 ]; do
       case "${1:-}" in fr | en) UI_LANG="$1" ;; *) usage >&2; exit 2 ;; esac
       ;;
     --update) JOB=update ;;
-    --undo | --checkup | --monitoring | --no-monitoring | --https | --no-https) JOB="${1#--}" ;;
+    --protect)
+      if [ "$JOB" = undo ]; then PROTECT_PART=undo; fi
+      JOB=protect
+      ;;
+    --confirm | --test-key) PROTECT_PART="${1#--}" ;;
+    --undo) if [ "$JOB" = protect ]; then PROTECT_PART=undo; else JOB=undo; fi ;;
+    --checkup | --monitoring | --no-monitoring | --https | --no-https) JOB="${1#--}" ;;
     --token | --check) HTTPS_PART="${1#--}" ;;
     --flaws) FLAWS=1 ;;
     --restore | --task)
@@ -1168,7 +1208,8 @@ esac
 OWNER="$(id -u):$(id -g)"
 if [ "$(id -u)" = 0 ]; then OWNER="${SUDO_UID:-1000}:${SUDO_GID:-1000}"; fi
 
-if [ -n "$(find "$RUN/alive" -mmin -1 2>/dev/null)" ]; then
+# Never in the way of --protect: confirming cannot wait.
+if [ "$JOB" != protect ] && [ -n "$(find "$RUN/alive" -mmin -1 2>/dev/null)" ]; then
   die "L'installation est déjà ouverte dans une autre fenêtre. Ferme-la, attends une minute et recommence." \
     "The installation is already open in another window. Close it, wait a minute and try again."
 fi

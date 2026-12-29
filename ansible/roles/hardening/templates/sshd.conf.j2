@@ -1,0 +1,8 @@
+# Written by ./install.sh --protect. The first line that SSH reads wins, so this
+# file goes ahead of the others. To go back: ./install.sh --protect --undo
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+{% if hardening_root_open %}
+# root may still come in with a key, never with a password.
+PermitRootLogin prohibit-password
+{% endif %}

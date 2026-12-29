@@ -29,8 +29,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install ansible-core ansible-lint
-      - run: ansible-galaxy collection install -r ansible/requirements.yml
+      - run: pip install "$(grep -o '^ansible-core==[0-9.]*' ansible/requirements.txt)" ansible-lint
       - run: ansible-playbook ansible/playbook.yml -i ansible/inventory.example.ini --syntax-check
       - run: ansible-lint ansible/playbook.yml
 

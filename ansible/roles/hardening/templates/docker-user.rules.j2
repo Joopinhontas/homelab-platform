@@ -1,0 +1,17 @@
+# Written by ./install.sh --protect. Docker opens the ports of the apps ahead of
+# ufw, but it always asks its DOCKER-USER chain first. That chain sends here.
+# Read by iptables-restore: the whole list is replaced at once.
+*filter
+:ARR-STACK - [0:0]
+# What was already accepted goes on, and so do the answers.
+-A ARR-STACK -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+# Home comes in.
+{% for network in item.home %}
+-A ARR-STACK -s {{ network }} -j RETURN
+{% endfor %}
+{% for door in hardening_open %}
+-A ARR-STACK -p {{ door.split('/')[1] }} -m conntrack --ctorigdstport {{ door.split('/')[0] }} -j RETURN
+{% endfor %}
+# Anybody else is stopped at the ports that Docker opened.
+-A ARR-STACK -m conntrack --ctstate DNAT -j DROP
+COMMIT

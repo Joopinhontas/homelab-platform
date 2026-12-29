@@ -1,63 +1,301 @@
 ---
-- name: Install fail2ban and ufw
+# What ./install.sh --protect changes, in order. Each block says what it is for,
+# then only changes what differs: a second run changes nothing.
+
+- name: Look at the computer
+  check_mode: false
+  block:
+    - name: Look | Which system is it
+      ansible.builtin.setup:
+        gather_subset: ["!all", "distribution", "pkg_mgr"]
+
+    - name: Look | Stop on a system that this list does not know
+      ansible.builtin.assert:
+        that: >-
+          (ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version is version('12', '>='))
+          or (ansible_facts.distribution == 'Ubuntu' and ansible_facts.distribution_version is version('22.04', '>='))
+        fail_msg: This only knows Debian 12, Ubuntu 22.04 and later. Nothing was changed.
+        quiet: true
+
+    - name: Look | Which packages are there
+      ansible.builtin.package_facts:
+
+    - name: Look | Which files are ours already
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/fail2ban/jail.d/arr-stack.local
+        - /etc/apt/apt.conf.d/52arr-stack
+        - /proc/net/if_inet6
+      register: hardening_there
+
+    # A server that is installed but never starts is not a way in.
+    - name: Look | Is there an SSH server
+      ansible.builtin.shell: |
+        [ -x /usr/sbin/sshd ] || exit 3
+        for unit in ssh.service ssh.socket; do
+          systemctl is-active --quiet "$unit" && exit 0
+          systemctl is-enabled --quiet "$unit" 2>/dev/null && exit 0
+        done
+        exit 3
+      register: hardening_ssh
+      changed_when: false
+      failed_when: hardening_ssh.rc not in [0, 3]
+
+    # As a stranger from outside would find it, all files read.
+    - name: Look | The SSH settings that really apply
+      ansible.builtin.shell: |
+        mkdir -p /run/sshd
+        /usr/sbin/sshd -T -C user=nobody,host=outside,addr=203.0.113.1,laddr=192.0.2.1,lport=22
+      register: hardening_sshd
+      changed_when: false
+      when: hardening_ssh.rc == 0
+
+    - name: Look | May root come in with a password
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -o pipefail
+          grep -qs '^PermitRootLogin' /etc/ssh/sshd_config.d/00-arr-stack.conf && exit 0
+          /usr/sbin/sshd -T -C user=root,host=outside,addr=203.0.113.1,laddr=192.0.2.1,lport=22 | grep -x 'permitrootlogin yes'
+      register: hardening_root
+      changed_when: false
+      failed_when: false
+      when: hardening_ssh.rc == 0
+
+    # Its settings, its socket (Ubuntu), and what really listens: all of them stay open.
+    - name: Look | On which ports SSH answers
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -o pipefail
+          {
+            /usr/sbin/sshd -T -C user=nobody,host=outside,addr=203.0.113.1,laddr=192.0.2.1,lport=22 | awk '$1 == "port" { print $2 }'
+            systemctl is-active --quiet ssh.socket &&
+              systemctl show -p Listen --value ssh.socket | sed -n 's/^\(.*:\)*\([0-9]*\) (Stream).*/\2/p'
+            ss -Hltnp | awk '/"(sshd|dropbear)"/ { sub(/.*:/, "", $4); print $4 }'
+          } | grep -E '^[0-9]+$' | sort -un
+      register: hardening_doors
+      changed_when: false
+      when: hardening_ssh.rc == 0
+
+    - name: Look | Does Docker ask its own chain first
+      ansible.builtin.shell: |
+        case "$(docker info --format '{% raw %}{{.FirewallBackend.Driver}}{% endraw %}' 2>/dev/null)" in nftables*) exit 4 ;; esac
+        iptables -w -S DOCKER-USER
+      register: hardening_docker
+      changed_when: false
+      failed_when: false
+
+    - name: Look | What the firewall says now
+      ansible.builtin.shell: |
+        command -v ufw >/dev/null || exit 0
+        LC_ALL=C ufw status verbose
+        LC_ALL=C ufw show added
+      register: hardening_ufw
+      changed_when: false
+
+    - name: Look | What the computer does with the traffic of others
+      ansible.builtin.command: iptables -w -S FORWARD
+      register: hardening_forward
+      changed_when: false
+      failed_when: false
+
+    - name: Look | Are security fixes installed by themselves
+      ansible.builtin.shell: |
+        eval "$(apt-config shell FIXES APT::Periodic::Unattended-Upgrade LISTS APT::Periodic::Update-Package-Lists)"
+        echo "${FIXES:-0} ${LISTS:-0}"
+      register: hardening_fixes
+      changed_when: false
+
+    - name: Look | Put it together
+      ansible.builtin.set_fact:
+        hardening_ports: "{{ (hardening_doors.stdout_lines | default([])) | list }}"
+        hardening_root_open: "{{ (hardening_root.rc | default(1)) == 0 }}"
+        hardening_bans: "{{ 'fail2ban' not in ansible_facts.packages or hardening_there.results[0].stat.exists }}"
+        hardening_six: "{{ hardening_there.results[2].stat.exists }}"
+
+- name: Stop when Docker does not use iptables
+  ansible.builtin.assert:
+    that: hardening_docker.rc == 0
+    fail_msg: >-
+      The rules in front of Docker need its usual mode, iptables. Remove
+      "firewall-backend" or "iptables" from /etc/docker/daemon.json, restart
+      Docker, then try again. Nothing was changed.
+    quiet: true
+
+- name: Packages | The firewall, the guard and the fixes
   ansible.builtin.apt:
-    name:
-      - fail2ban
-      - ufw
-      - unattended-upgrades
+    name: "{{ ['ufw', 'unattended-upgrades'] + ((hardening_ssh.rc == 0) | ternary(['fail2ban', 'python3-systemd'], [])) }}"
     state: present
     update_cache: true
+    cache_valid_time: 3600
+    install_recommends: false
+    lock_timeout: 600
+  register: hardening_packages
 
-- name: Disable SSH password authentication
-  ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: '^#?PasswordAuthentication'
-    line: 'PasswordAuthentication no'
-  notify: Restart sshd
+- name: SSH | A key is needed, a password is never enough
+  when: hardening_ssh.rc == 0
+  block:
+    - name: SSH | The settings that go first
+      ansible.builtin.template:
+        src: sshd.conf.j2
+        dest: /etc/ssh/sshd_config.d/00-arr-stack.conf
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Read the SSH settings again
 
-- name: Disable SSH root login
-  ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: '^#?PermitRootLogin'
-    line: 'PermitRootLogin no'
-  notify: Restart sshd
+    - name: SSH | Are they really the first ones
+      ansible.builtin.command: /usr/sbin/sshd -T -C user=nobody,host=outside,addr=203.0.113.1,laddr=192.0.2.1,lport=22
+      register: hardening_first
+      changed_when: false
 
-- name: Move SSH to a non-default port
-  ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: '^#?Port'
-    line: "Port {{ ssh_port | default(22) }}"
-  notify: Restart sshd
-  when: ssh_port is defined
+    # Older settings, or a line of yours above the list of files.
+    - name: SSH | Put them above everything else
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        line: Include /etc/ssh/sshd_config.d/00-arr-stack.conf
+        insertbefore: BOF
+        validate: /usr/sbin/sshd -t -f %s
+      when: >-
+        not ansible_check_mode and ('passwordauthentication no' not in hardening_first.stdout_lines
+        or 'kbdinteractiveauthentication no' not in hardening_first.stdout_lines)
+      notify: Read the SSH settings again
 
-- name: Allow only required ports through ufw
-  community.general.ufw:
-    rule: allow
-    port: "{{ item }}"
-    proto: tcp
-  loop:
-    - "80"
-    - "443"
-    - "{{ ssh_port | default(22) }}"
+    - name: SSH | Read them all once more before using them
+      ansible.builtin.command: /usr/sbin/sshd -T -C user=nobody,host=outside,addr=203.0.113.1,laddr=192.0.2.1,lport=22
+      register: hardening_last
+      changed_when: false
+      failed_when: >-
+        hardening_last.rc != 0
+        or 'passwordauthentication no' not in hardening_last.stdout_lines
+        or 'kbdinteractiveauthentication no' not in hardening_last.stdout_lines
+        or 'pubkeyauthentication yes' not in hardening_last.stdout_lines
 
-- name: Enable ufw with deny-by-default policy
-  community.general.ufw:
-    state: enabled
-    policy: deny
-    direction: incoming
+- name: Firewall | Home comes in, the rest is stopped
+  vars:
+    hardening_wanted: >-
+      {{ (hardening_ports | map('regex_replace', '$', '/tcp') | list) + (hardening_open | list)
+         + ((hardening_home + (hardening_six | ternary(hardening_home6, []))) | map('regex_replace', '^', 'from ') | list) }}
+    hardening_missing: "{{ hardening_wanted | reject('in', hardening_added) | list }}"
+    hardening_added: >-
+      {{ hardening_ufw.stdout_lines | select('match', 'ufw allow ')
+         | map('regex_replace', '^ufw allow ', '') | map('regex_replace', " comment '.*'$", '') | list }}
+  block:
+    # Docker lets the traffic of others through on some computers. ufw would stop it.
+    - name: Firewall | Leave the traffic that only passes by as it is
+      ansible.builtin.lineinfile:
+        path: /etc/default/ufw
+        regexp: ^DEFAULT_FORWARD_POLICY=
+        line: DEFAULT_FORWARD_POLICY="ACCEPT"
+      when:
+        - "'Status: active' not in hardening_ufw.stdout"
+        - "'-P FORWARD ACCEPT' in hardening_forward.stdout_lines"
+        - not (ansible_check_mode and hardening_packages is changed)
 
-- name: Enable fail2ban
-  ansible.builtin.service:
-    name: fail2ban
-    state: started
-    enabled: true
+    - name: Firewall | Watch IPv6 too
+      ansible.builtin.lineinfile:
+        path: /etc/default/ufw
+        regexp: ^IPV6=
+        line: IPV6=yes
+      when: hardening_six and not (ansible_check_mode and hardening_packages is changed)
+      register: hardening_ipv6
 
-- name: Enable unattended security upgrades
-  ansible.builtin.copy:
-    dest: /etc/apt/apt.conf.d/51unattended-upgrades-security
-    content: |
-      Unattended-Upgrade::Allowed-Origins {
-          "${distro_id}:${distro_codename}-security";
-      };
-      Unattended-Upgrade::Automatic-Reboot "false";
-    mode: "0644"
+    # SSH is the first one, so that it is never shut out.
+    - name: Firewall | Doors to open
+      ansible.builtin.command: ufw allow {{ item }} comment arr-stack
+      loop: "{{ hardening_missing }}"
+      changed_when: true
+
+    - name: Firewall | Doors to open, shown only
+      ansible.builtin.debug:
+        msg: "+ ufw allow {{ item }}"
+      loop: "{{ hardening_missing }}"
+      changed_when: true
+      when: ansible_check_mode
+
+    - name: Firewall | Stop the rest, and turn it on
+      ansible.builtin.shell: ufw default deny incoming && ufw --force enable
+      changed_when: true
+      when: "'Status: active' not in hardening_ufw.stdout or 'Default: deny (incoming)' not in hardening_ufw.stdout or hardening_ipv6 is changed"
+
+- name: Docker | The apps answer to home only
+  block:
+    - name: Docker | A place for the rules
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [/etc/arr-stack, /usr/local/lib/arr-stack]
+
+    - name: Docker | The rules
+      ansible.builtin.template:
+        src: docker-user.rules.j2
+        dest: /etc/arr-stack/{{ item.tool }}.rules
+        mode: "0644"
+      loop:
+        - { tool: iptables, home: "{{ hardening_home }}" }
+        - { tool: ip6tables, home: "{{ hardening_home6 }}" }
+      loop_control:
+        label: "{{ item.tool }}"
+      notify: Put the rules in front of Docker
+
+    - name: Docker | What puts them in place
+      ansible.builtin.template:
+        src: firewall.sh.j2
+        dest: /usr/local/lib/arr-stack/firewall.sh
+        mode: "0755"
+      notify: Put the rules in front of Docker
+
+    - name: Docker | At each start of the computer
+      ansible.builtin.template:
+        src: firewall.service.j2
+        dest: /etc/systemd/system/arr-stack-firewall.service
+        mode: "0644"
+      register: hardening_unit
+      notify: Put the rules in front of Docker
+
+    - name: Docker | From now on
+      ansible.builtin.systemd_service:
+        name: arr-stack-firewall.service
+        enabled: true
+        state: started
+        daemon_reload: "{{ hardening_unit is changed }}"
+      when: not (ansible_check_mode and hardening_unit is changed)
+
+- name: Bans | Those who keep trying wait outside
+  when: hardening_ssh.rc == 0 and hardening_bans
+  block:
+    - name: Bans | Its settings
+      ansible.builtin.template:
+        src: fail2ban.conf.j2
+        dest: /etc/fail2ban/jail.d/arr-stack.local
+        mode: "0644"
+      when: not (ansible_check_mode and hardening_packages is changed)
+      notify: Restart fail2ban
+
+    - name: Bans | On, now and at each start
+      ansible.builtin.service:
+        name: fail2ban
+        state: started
+        enabled: true
+      when: not (ansible_check_mode and hardening_packages is changed)
+
+- name: Fixes | Security fixes install by themselves
+  block:
+    - name: Fixes | Every day
+      ansible.builtin.template:
+        src: upgrades.conf.j2
+        dest: /etc/apt/apt.conf.d/52arr-stack
+        mode: "0644"
+      when: hardening_there.results[1].stat.exists or hardening_fixes.stdout != '1 1'
+
+    - name: Fixes | Their two timers are on
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        masked: false
+      loop: [apt-daily.timer, apt-daily-upgrade.timer]

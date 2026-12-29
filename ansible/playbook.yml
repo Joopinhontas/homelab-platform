@@ -1,6 +1,7 @@
 ---
-- name: Harden the homelab host
+# ./install.sh --protect runs this, after it saw a connection with your key and
+# prepared a way back. Run by hand from another computer, it has neither.
+- name: Protect the computer
   hosts: homelab
-  become: true
   roles:
     - hardening
