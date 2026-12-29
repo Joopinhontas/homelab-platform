@@ -891,6 +891,33 @@ job() {
 
 # Four things that only the administrator can read. Nothing is changed. Prints
 # one line of JSON, or nothing when the password was not given.
+# Do the rules in front of Docker stop what nobody allowed? Reads "iptables -S DOCKER-USER".
+# true: one rule stops everything left. false: no rule. "some": rules, but none that stops it all for sure.
+docker_held() {
+  awk -v cards="$(tr '\n' ' ' <<<"$1")" '
+    BEGIN { n = split(cards, list, " "); for (i = 1; i <= n; i++) known[list[i]] = 1 }
+    $1 != "-A" || done { next }
+    {
+      narrow = 0; target = ""
+      for (i = 3; i <= NF; i++) {
+        if ($i == "-j") { target = $(i + 1); break }
+        if ($i == "-i" && $(i - 1) != "!") { card = $(i + 1); if (card !~ /\+$/ && !(card in known)) narrow = 1; i++ }
+        else if ($i == "-i") i++
+        else if ($i == "!" && $(i + 1) == "-s") i += 2
+        else if ($i == "!") continue
+        else if ($i == "-m" && $(i + 1) == "conntrack") i++
+        else if ($i == "--ctstate" && $(i + 1) ~ /NEW/) i++
+        else if ($i == "-m" && $(i + 1) == "comment") i++
+        else if ($i == "--comment") { i++; if ($i ~ /^"/) while ($i !~ /"$/ && i < NF) i++ }
+        else narrow = 1
+      }
+      if (!narrow && (target == "RETURN" || target == "ACCEPT") && NF == 4) { done = 1; next }
+      some = 1
+      if (!narrow && (target == "DROP" || target == "REJECT")) { held = 1; done = 1 }
+    }
+    END { print held ? "true" : some ? "\"some\"" : "false" }'
+}
+
 admin_facts() {
   local listening line name port ports="" system ssh=null firewall=null held=null fixes runs=false key
   system="$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '"')" || true
@@ -923,7 +950,7 @@ Nothing is changed. Ctrl+C to stop everything." >&2
     case "$(as_root env LC_ALL=C ufw status 2>/dev/null)" in *"Status: active"*) firewall=true ;; *) firewall=false ;; esac
   fi
   if line="$(as_root iptables -S DOCKER-USER 2>/dev/null)"; then
-    if grep -qv -e '^-N DOCKER-USER$' -e '^-A DOCKER-USER -j RETURN$' <<<"$line"; then held=true; else held=false; fi
+    held="$(docker_held "$(ls /sys/class/net)" <<<"$line")"
   fi
 
   # Security fixes already announced by the system, and not installed yet.

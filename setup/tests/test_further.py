@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -131,6 +132,34 @@ class Judging(unittest.TestCase):
             "SSH accepte les mots de passe", "2 correctifs de sécurité attendent", "SSH accepte le compte root",
             "Tes applications passent devant le pare-feu", "D'autres programmes sont ouverts au réseau : smbd (445)"])
 
+    def test_rules_in_front_of_docker(self):
+        found = self.judge(admin={**ADMIN, "docker_rules": "some"})
+        self.assertEqual(found["improve"], [])
+        self.assertIn("Si le pare-feu retient tes applications", [one["fr"] for one in found["unknown"]])
+        self.assertIn("Le pare-feu retient aussi tes applications", [one["fr"] for one in self.judge()["good"]])
+
+    def test_a_narrow_rule_is_not_a_firewall(self):
+        with open(os.path.join(PROJECT, "install.sh"), encoding="utf-8") as file:
+            source = file.read()
+        function = re.search(r"^docker_held\(\) \{.*?^\}", source, re.M | re.S)[0]
+        base = "-N DOCKER-USER\n"
+        back = "-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN\n"
+        for rules, expected in (
+            ("", "false"), ("-A DOCKER-USER -j RETURN\n", "false"),
+            ("-A DOCKER-USER -i eth0 -j DROP\n", "true"),
+            (back + "-A DOCKER-USER -s 192.0.2.0/24 -i eth0 -j RETURN\n-A DOCKER-USER -i eth0 -m comment --comment \"home only\" -j DROP\n", "true"),
+            ("-A DOCKER-USER ! -s 192.0.2.0/24 -i eth0 -j REJECT --reject-with icmp-port-unreachable\n", "true"),
+            ("-A DOCKER-USER -i eth0 -m conntrack --ctstate NEW -j DROP\n", "true"),
+            ("-A DOCKER-USER -i gone0 -j DROP\n", '"some"'),
+            ("-A DOCKER-USER -s 203.0.113.0/24 -i eth0 -j DROP\n", '"some"'),
+            ("-A DOCKER-USER -i eth0 -p tcp -m tcp --dport 8096 -j DROP\n", '"some"'),
+            ("-A DOCKER-USER -m conntrack --ctstate INVALID -j DROP\n", '"some"'),
+            ("-A DOCKER-USER -j RETURN\n-A DOCKER-USER -i eth0 -j DROP\n", "false"),
+        ):
+            with self.subTest(rules):
+                done = subprocess.run(["bash", "-c", function + '\ndocker_held "$1"', "-", "eth0\nlo"], input=base + rules, capture_output=True, text=True)
+                self.assertEqual((done.stdout.strip(), done.stderr), (expected, ""))
+
     def test_keys_doors_and_power(self):
         self.assertEqual(self.titles(env_mode=0o644), ["D'autres comptes peuvent lire tes clés"])
         self.assertEqual(self.titles(doors={"radarr": False, "sonarr": True}), ["Radarr s'ouvre sans mot de passe"])
@@ -203,7 +232,7 @@ class Monitoring(base.Folder):
 
     def test_measures(self):
         listed = [{"Id": "a", "Names": ["/radarr"], "State": "running"}, {"Id": "b", "Names": ["/sonarr"], "State": "exited"}]
-        stats = {"memory_stats": {"usage": 300, "stats": {"inactive_file": 100}}, "cpu_stats": {"cpu_usage": {"total_usage": 2_500_000_000}}}
+        stats = {"memory_stats": {"usage": 350, "stats": {"inactive_file": 100, "active_file": 50}}, "cpu_stats": {"cpu_usage": {"total_usage": 2_500_000_000}}}
         os.makedirs(store.place("metrics"))
         monitoring.measure(SimpleNamespace(json=lambda how, path, **more: listed if path == "/containers/json" else stats))
         text = self.read("state/metrics/apps.prom")

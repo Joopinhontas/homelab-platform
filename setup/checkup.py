@@ -288,7 +288,13 @@ def judge_computer(host, admin, project, better, fine, unsure):
         if admin.get("docker_rules") is False:
             better("next", "Tes applications passent devant le pare-feu", "Your apps go ahead of the firewall",
                    "Docker ouvre ses {?port|ports} avant ufw. Aucune règle ne le retient ici.", "Docker opens its {?port|ports} before ufw. No rule holds it back here.", go="protect")
-        elif admin.get("docker_rules") is None:
+        elif admin.get("docker_rules") == "some":
+            unsure("Si le pare-feu retient tes applications", "Whether the firewall holds back your apps",
+                   "Docker a ses propres règles, mais aucune ne bloque tout à coup sûr. Pour savoir, ouvre une application depuis un autre réseau.",
+                   "Docker has its own rules, but none surely blocks everything. To find out, open an app from another network.")
+        elif admin.get("docker_rules"):
+            fine("Le pare-feu retient aussi tes applications", "The firewall holds back your apps too", "Une règle passe avant Docker et arrête ce qui n'est pas autorisé.", "One rule goes ahead of Docker and stops what is not allowed.")
+        else:
             unsure("Ce que le pare-feu fait de tes applications", "What the firewall does with your apps", "Docker passe devant lui. Seul l'administrateur voit s'il est retenu :", "Docker goes ahead of it. Only the administrator can see if it is held back:", run=asks)
     elif firewall["other"]:
         fine("Un pare-feu est installé", "A firewall is installed", f"{firewall['other'][0]} démarre avec l'ordinateur. Ses règles n'ont pas été lues.", f"{firewall['other'][0]} starts with the computer. Its rules were not read.")

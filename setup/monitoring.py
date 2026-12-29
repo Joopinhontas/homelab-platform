@@ -274,7 +274,8 @@ def measure(engine):
         memory = now.get("memory_stats") or {}
         if "usage" in memory:
             # Files kept in memory only because there is room are not counted.
-            held = memory["usage"] - (memory.get("stats") or {}).get("inactive_file", 0)
+            kept = memory.get("stats") or {}
+            held = memory["usage"] - kept.get("inactive_file", 0) - kept.get("active_file", 0)
             lines["memory"].append(f'arr_app_memory_bytes{{app="{name}"}} {max(0, held)}')
         used = ((now.get("cpu_stats") or {}).get("cpu_usage") or {}).get("total_usage")
         if used is not None:
