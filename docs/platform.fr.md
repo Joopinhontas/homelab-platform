@@ -11,13 +11,21 @@ terraform -chdir=terraform init
 terraform -chdir=terraform apply
 ```
 
-**Observabilité.** La stack de monitoring donne les métriques (Prometheus, node-exporter, cAdvisor) et les logs (Loki, Promtail) de tout ce qui tourne, dans Grafana, avec dashboards préchargés.
+**Surveillance.** Les métriques (Prometheus, node-exporter) et les journaux (Loki, Alloy) de l'ordinateur et de chaque application, dans Grafana, avec un tableau et quatre alertes. Elle s'ajoute à la stack média, depuis « Aller plus loin » dans le tableau de bord ou d'ici :
 
 ```bash
-docker compose -f docker-compose.monitoring.yml up -d
+./install.sh --monitoring      # demande ton mot de passe habituel : il ouvre aussi Grafana
+./install.sh --no-monitoring   # garde les mesures, --delete les efface
 ```
 
-Grafana est ensuite sur http://localhost:3000 (login `admin` / `admin`, à changer via `GRAFANA_ADMIN_PASSWORD`).
+Seule Grafana publie un port (3000, ou 13000 s'il est pris). Rien n'est privilégié : keeper mesure les applications, et Alloy lit les journaux à travers un filtre qui ne laisse passer que la lecture. Compte environ 450 Mo de mémoire et 3,5 Go de disque, puis 2 Go au plus pour les mesures (30 jours, 7 jours pour les journaux).
+
+**Bilan de sécurité.** Il lit des réglages, n'en change aucun, et dit ce qu'il n'a pas pu voir.
+
+```bash
+./install.sh --checkup          # avec sudo, il lit quatre réglages de plus
+./install.sh --checkup --flaws  # compare aussi les applications à une liste publique de failles (1,9 Go de disque, effacés à la fin)
+```
 
 **Durcissement système.** Le rôle Ansible dans `ansible/` applique SSH sans mot de passe, fail2ban, un pare-feu en refus par défaut et les mises à jour de sécurité automatiques. Idempotent : un second passage rapporte zéro changement.
 

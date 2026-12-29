@@ -27,12 +27,13 @@ BEAT_PID=""
 JOB=""
 JOB_NAME=""
 GO=0
+FLAWS=0
 
 # The settings live in .env. A variable of the same name set in this terminal
 # would silently win over it, so forget them.
 unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES DATA_DIR PUID PGID TZ
 unset MOVIES_DIR SHOWS_DIR DOWNLOADS_DIR MOVIES_PATH SHOWS_PATH DOWNLOADS_PATH LAN_IP PROJECT_DIR
-unset DOCKER_SOCK DOCKER_GID
+unset DOCKER_SOCK DOCKER_GID GRAFANA_PORT
 
 # ---- Words ----
 
@@ -65,6 +66,16 @@ Once the stack is installed (the dashboard has the same buttons):
   --restore FILE  put a backup of the settings back (no FILE: list them)
   --task NAME     disk, stuck, backup, heavy, seeded or orphans. The last two
                   only show what they would delete: add --delete to do it.
+
+To go further (the same as in the dashboard):
+  --checkup       security checkup: reads settings, changes none. Your password
+                  lets it read four more of them. Add --flaws to look for the
+                  known flaws of the apps too (230 MB to download, 1.9 GB of disk,
+                  deleted at the end)
+  --monitoring    add the charts, the logs and the alerts. Run it again to put
+                  your password back in Grafana
+  --no-monitoring remove them. The measurements are kept: add --delete to
+                  delete them too
 
 Variables read by --yes:
   ARR_USERNAME, ARR_PASSWORD   login used for every app (required)
@@ -869,10 +880,115 @@ main_loop() {
 
 # The same code as the buttons of the dashboard, in a container of its own.
 job() {
-  $DOCKER run --rm --user "$OWNER" --group-add "$(docker_group)" --read-only --cap-drop ALL \
+  $DOCKER run --rm --label arr-stack=terminal --user "$OWNER" --group-add "$(docker_group)" --read-only --cap-drop ALL \
     --security-opt no-new-privileges -e PYTHONDONTWRITEBYTECODE=1 -e "PROJECT_DIR=$ROOT" \
     -v "$(docker_socket):/var/run/docker.sock" -v "$ROOT:$ROOT" \
     "$IMAGE" python "$ROOT/setup/jobs.py" start "$@"
+}
+
+# ---- Security checkup, with the rights of the administrator ----
+
+# Four things that only the administrator can read. Nothing is changed. Prints
+# one line of JSON, or nothing when the password was not given.
+admin_facts() {
+  local listening line name port ports="" system ssh=null firewall=null held=null fixes runs=false key
+  system="$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '"')" || true
+  case "$system" in debian | ubuntu) ;; *) return 0 ;; esac
+  if [ "$(id -u)" != 0 ]; then
+    command -v sudo >/dev/null || return 0
+    if [ "$YES" = 1 ] || [ ! -t 0 ]; then
+      sudo -n true 2>/dev/null || return 0
+    else
+      say "Le mot de passe de cet ordinateur permet de lire quatre réglages de plus.
+Rien n'est modifié. Ctrl+C pour tout arrêter." \
+        "The password of this computer lets me read four more settings.
+Nothing is changed. Ctrl+C to stop everything." >&2
+      sudo -v || return 0
+    fi
+  fi
+
+  # Who can get in: the settings that really apply, all files read.
+  if as_root sh -c 'command -v sshd' >/dev/null 2>&1; then
+    if pgrep -x sshd >/dev/null 2>&1 || systemctl is-active --quiet ssh.socket 2>/dev/null; then runs=true; fi
+    ssh="$(as_root sh -c 'sshd -T' 2>/dev/null | awk '
+      $1 == "passwordauthentication" || $1 == "kbdinteractiveauthentication" || $1 == "permitrootlogin" { printf ",\"%s\":\"%s\"", $1, $2; n++ }
+      END { exit n != 3 }')" && ssh="{\"there\":$runs$ssh}" || ssh=null
+  else
+    ssh='{"there":false}'
+  fi
+
+  # The firewall, and whether it holds back the ports opened by Docker.
+  if as_root sh -c 'command -v ufw' >/dev/null 2>&1; then
+    case "$(as_root env LC_ALL=C ufw status 2>/dev/null)" in *"Status: active"*) firewall=true ;; *) firewall=false ;; esac
+  fi
+  if line="$(as_root iptables -S DOCKER-USER 2>/dev/null)"; then
+    if grep -qv -e '^-N DOCKER-USER$' -e '^-A DOCKER-USER -j RETURN$' <<<"$line"; then held=true; else held=false; fi
+  fi
+
+  # Security fixes already announced by the system, and not installed yet.
+  fixes="$(LC_ALL=C apt-get -s upgrade 2>/dev/null | grep -ci '^Inst .*security')" || true
+
+  # Programs open to the network, apart from SSH and the apps of Docker.
+  listening="$(as_root ss -Htlnp 2>/dev/null | awk '{ print $4 "\t" $6 }')" || true
+  while IFS="$(printf '\t')" read -r key line; do
+    case "$key" in '' | 127.* | '[::1]'* | '[::ffff:127.'*) continue ;; esac
+    port="${key##*:}"
+    name="$(printf '%s' "$line" | sed -n 's/^users:(("\([^"]*\)".*/\1/p' | tr -cd 'A-Za-z0-9._ -')"
+    case "$name" in docker-proxy | rootlessport | sshd) continue ;; systemd) [ "$port" != 22 ] || continue ;; esac
+    case "$port" in '' | *[!0-9]*) continue ;; esac
+    line="{\"name\":\"${name:-?}\",\"port\":$port}"
+    case ",$ports," in *",$line,"*) ;; *) ports="$ports${ports:+,}$line" ;; esac
+  done <<<"$listening"
+
+  printf '{"ssh":%s,"ufw":%s,"docker_rules":%s,"fixes":%s,"ports":[%s]}' "$ssh" "$firewall" "$held" "${fixes:-0}" "$ports"
+}
+
+run_checkup() {
+  local facts flaws=false
+  facts="$(admin_facts)"
+  if [ "$FLAWS" = 1 ]; then flaws=true; fi
+  job checkup "{\"flaws\": $flaws, \"admin\": ${facts:-null}}"
+}
+
+# ---- Monitoring ----
+
+# Your password goes through a pipe, to a container that lives for this only.
+account() {
+  $DOCKER run --rm -i --user "$OWNER" --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --network "$NETWORK" -e PYTHONDONTWRITEBYTECODE=1 -e "PROJECT_DIR=$ROOT" \
+    -v "$ROOT/setup:$ROOT/setup:ro" -v "$ROOT/state:$ROOT/state" "$IMAGE" python "$ROOT/setup/account.py" "$@"
+}
+
+run_monitoring() {
+  local name password="${ARR_PASSWORD:-}" answer linker code=0
+  name="$(saved SETUP_USERNAME)"
+  while :; do
+    if [ -z "$password" ]; then
+      [ "$YES" = 0 ] || die "Avec --yes, il faut ARR_PASSWORD." "--yes needs ARR_PASSWORD."
+      say "Ton mot de passe habituel ($name). Il ouvrira aussi Grafana. Rien ne s'affiche :" \
+        "Your usual password ($name). It will open Grafana too. Nothing is shown:"
+      read -rs password || die "Réponse manquante." "Missing answer."
+    fi
+    answer="$(printf '%s\n%s\n' "$name" "$password" | account check)" || true
+    case "$answer" in
+      ok) break ;;
+      offline) die "Jellyfin ne répond pas, il vérifie les mots de passe. Attends qu'il soit en ligne." \
+        "Jellyfin does not answer, and it checks the passwords. Wait until it is online." ;;
+      refused | not_admin) ;;
+      *) die "Le mot de passe n'a pas pu être vérifié. Regarde si les applications tournent." \
+        "The password could not be checked. See if the apps are running." ;;
+    esac
+    [ "$YES" = 0 ] && [ -z "${ARR_PASSWORD:-}" ] || die "Mot de passe refusé." "Wrong password."
+    say "Mot de passe refusé." "Wrong password."
+    password=""
+  done
+  printf '%s\n%s\n' "$name" "$password" | account link &
+  linker=$!
+  password=""
+  job monitoring || code=$?
+  wait "$linker" || true
+  [ "$code" = 0 ] || exit "$code"
+  printf '\n  http://%s:%s\n\n' "$(lan_address)" "$(saved GRAFANA_PORT)"
 }
 
 run_job() {
@@ -896,6 +1012,16 @@ run_job() {
       job restore "{\"backup\": \"${JOB_NAME//[!a-z0-9.-]/}\"}"
       ;;
     undo) job undo ;;
+    checkup) run_checkup ;;
+    monitoring) run_monitoring ;;
+    no-monitoring)
+      if [ "$GO" = 1 ]; then
+        confirm "Retirer la surveillance et effacer ses mesures ?" "Remove monitoring and delete its measurements?" || exit 1
+        job unmonitoring '{"keep": false}'
+      else
+        job unmonitoring
+      fi
+      ;;
     task)
       case "$JOB_NAME" in
         check | disk | stuck | backup | seeded | orphans | heavy) ;;
@@ -922,7 +1048,8 @@ while [ $# -gt 0 ]; do
       case "${1:-}" in fr | en) UI_LANG="$1" ;; *) usage >&2; exit 2 ;; esac
       ;;
     --update) JOB=update ;;
-    --undo) JOB=undo ;;
+    --undo | --checkup | --monitoring | --no-monitoring) JOB="${1#--}" ;;
+    --flaws) FLAWS=1 ;;
     --restore | --task)
       JOB="${1#--}"
       JOB_NAME="${2:-}"

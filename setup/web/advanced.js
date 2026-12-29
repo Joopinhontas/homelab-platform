@@ -29,7 +29,7 @@ const CARDS = {
     name: () => t("Surveillance", "Monitoring"),
     what: () => t("Des courbes pour le disque, la mémoire et chaque application, et une alerte quand ça ne va pas.", "Charts for the disk, the memory and each app, and an alert when something is wrong."),
     changes: () => t("Ajoute Grafana, la page des courbes, et les services qui mesurent. Seule Grafana s'ouvre, avec ton mot de passe.", "Adds Grafana, the page with the charts, and the services that measure. Only Grafana can be opened, with your password."),
-    risk: () => t("Faible. Elle prend un peu de mémoire et de disque.", "Low. It takes some memory and disk."),
+    risk: () => t("Faible. Elle prend 450 Mo de mémoire et 3,5 Go de disque, puis 2 Go au plus pour les mesures.", "Low. It takes 450 MB of memory and 3.5 GB of disk, then 2 GB at most for the measurements."),
     undo: () => t("Un bouton la retire. Tu choisis de garder ou d'effacer les mesures.", "One button removes it. You choose to keep or delete the measurements."),
   },
   https: {
@@ -58,7 +58,7 @@ const stateOf = (id) => {
     if (!last) return ["waiting", t("jamais fait", "never done")];
     return last.improve.length ? ["failed", t(`${last.improve.length} à améliorer`, `${last.improve.length} to improve`)] : ["done", t("tout va bien", "all is well")];
   }
-  return STATES[id === "protect" && !more().system.supported ? "no" : more()[id].state]();
+  return STATES[id === "protect" && more().system.supported === false ? "no" : more()[id].state]();
 };
 
 /* Which card and which part a page address names: "https-guide", "protect-go"... */
@@ -81,8 +81,15 @@ function facts(id) {
     el("dt", {}, t("Revenir en arrière", "Going back")), el("dd", {}, lines(card.undo())));
 }
 
+/* Without the keeper, this page can only show: the terminal does the work. */
+const inProject = (text) => `cd "${more().project}" && ${text}`;
+const byHand = (line) => el("section", { class: "part" }, el("p", {}, t("Dans un terminal, sur le serveur :", "In a terminal, on the server:")), command(inProject(line)));
+
+/* How the last job of this card ended, until you read it. */
+const ended = (...actions) => actions.includes(kept.job?.action) && outcome(kept.job);
+
 /* The same choice as during the installation. */
-const twoWays = (go, guide) => el("div", { class: "actions ways" },
+const twoWays = (go, guide, line) => !kept.on && line ? [byHand(line), el("div", { class: "actions" }, el("a", { class: "back", href: guide }, t("Guide-moi, je veux apprendre", "Guide me, I want to learn")))] : el("div", { class: "actions ways" },
   typeof go === "string" ? el("a", { class: "go", href: go }, t("Fais-le pour moi", "Do it for me")) : el("button", { type: "button", class: "go", id: "do-it", onclick: go }, t("Fais-le pour moi", "Do it for me")),
   el("a", { class: "back", href: guide }, t("Guide-moi, je veux apprendre", "Guide me, I want to learn")));
 
@@ -106,18 +113,25 @@ const LEVELS = {
 };
 const fixes = (id) => (id === "upkeep" ? t("Entretien", "Upkeep") : id === "vpn" ? t("Le guide du VPN", "The VPN guide") : CARDS[id].name());
 
+let deep = false; // also look for known flaws: never on by itself
+const deepBox = () => kept.on && el("div", { class: "field" },
+  el("label", { class: "reveal" }, el("input", { type: "checkbox", id: "deep", checked: deep, "aria-describedby": "deep-why", onchange: (event) => { deep = event.target.checked; } }),
+    t("Chercher aussi les failles connues de mes applications", "Also look for the known flaws of my apps")),
+  el("p", { class: "hint", id: "deep-why" }, t("Compare avec une liste publique, à télécharger (230 Mo). Elle prend 1,9 Go, effacés à la fin. Le bilan dure plus longtemps.", "Compares with a public list to download (230 MB). It takes 1.9 GB, deleted at the end. The checkup takes longer.")));
+
 function checkup() {
   const last = more().checkup;
-  const run = () => request({ what: "job", action: "checkup" });
+  const run = () => request({ what: "job", action: "checkup", flaws: deep });
+  const wrong = kept.job?.state !== "done" && ended("checkup");
   if (!last) {
-    return [home_(), el("h1", {}, CARDS.checkup.name()), el("p", { class: "lead" }, CARDS.checkup.what()), facts("checkup"), twoWays(run, "#checkup-guide")];
+    return [home_(), el("h1", {}, CARDS.checkup.name()), el("p", { class: "lead" }, CARDS.checkup.what()), wrong, facts("checkup"), deepBox(), twoWays(run, "#checkup-guide", "./install.sh --checkup")];
   }
   const count = last.improve.length;
   const point = (item) => el("li", { class: "point" },
-    el("div", {}, el("b", {}, both(item)), el("p", {}, tell(both(item.why))),
+    el("div", {}, el("b", {}, both(item)), el("p", {}, tell(both(item.why))), item.run && command(item.run),
       item.go && el("p", {}, el("a", { href: `#${item.go}` }, `${t("Corriger : ", "Fix it: ")}${fixes(item.go)}`))));
   return [
-    home_(),
+    home_(), wrong,
     el("h1", {}, count === 0 ? t("Rien à améliorer", "Nothing to improve") : count === 1 ? t("Un point à améliorer", "One thing to improve") : t(`${count} points à améliorer`, `${count} things to improve`)),
     el("p", { class: "lead" }, t(`${last.good.length} points vont bien. ${last.unknown.length} n'ont pas pu être vérifiés.`, `${last.good.length} things are fine. ${last.unknown.length} could not be checked.`)),
     el("p", { class: "hint" }, t(`Bilan fait ${ago(last.when)}. Il n'a rien modifié.`, `Checkup done ${ago(last.when)}. It changed nothing.`)),
@@ -125,20 +139,20 @@ function checkup() {
       const some = last.improve.filter((item) => item.level === level);
       return some.length > 0 && el("section", { class: "part level" }, el("h2", {}, LEVELS[level]()), el("ul", { class: "points" }, some.map(point)));
     }),
-    el("section", { class: "part level" }, el("h2", {}, t("Pas pu vérifier", "Could not check")),
+    last.unknown.length > 0 && el("section", { class: "part level" }, el("h2", {}, t("Pas pu vérifier", "Could not check")),
       el("ul", { class: "points" }, last.unknown.map((item) => el("li", { class: "point" }, el("div", {}, el("b", {}, both(item)), el("p", {}, tell(both(item.why))), item.run && command(item.run)))))),
     el("section", { class: "part folds" },
       fold("fine", t(`Ce qui va bien (${last.good.length})`, `What is fine (${last.good.length})`),
         el("ul", { class: "points" }, last.good.map((item) => el("li", { class: "point fine" }, mark("done"), el("div", {}, el("b", {}, both(item)), el("p", {}, tell(both(item.why)))))))),
       fold("how-checkup", t("Comment il regarde", "How it looks"),
-        el("p", {}, t("Un conteneur sans Internet lit les réglages, puis disparaît. Pour les failles, un second compare tes applications à une liste publique.", "A container without internet reads the settings, then goes away. For the flaws, a second one compares your apps with a public list.")))),
-    el("div", { class: "actions" }, el("button", { type: "button", class: "back", id: "again-checkup", onclick: run }, t("Refaire le bilan", "Run it again")), el("a", { class: "back", href: "#checkup-guide" }, t("Apprendre à le faire", "Learn to do it"))),
+        el("p", {}, t("Un conteneur sans Internet lit les réglages, puis disparaît. Si tu demandes les failles, un second compare tes applications à une liste publique.", "A container without internet reads the settings, then goes away. If you ask for the flaws, a second one compares your apps with a public list.")))),
+    deepBox(), !kept.on && byHand("./install.sh --checkup"),
+    el("div", { class: "actions" }, kept.on && el("button", { type: "button", class: "back", id: "again-checkup", onclick: run }, t("Refaire le bilan", "Run it again")), el("a", { class: "back", href: "#checkup-guide" }, t("Apprendre à le faire", "Learn to do it"))),
   ];
 }
 
 /* ---- 2. Protect: this page explains, the terminal does ---- */
 
-const inProject = (text) => `cd "${more().project}" && ${text}`;
 const sshLine = (extra = "") => `ssh ${extra}${more().user}@${info.lan_ip}`;
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 const left = () => Math.max(0, Math.round(more().protect.until - Date.now() / 1000));
@@ -184,7 +198,7 @@ function protectedNow() {
 
 function protect(part) {
   const now = more().protect.state, title = [home_(), el("h1", {}, CARDS.protect.name())];
-  if (!more().system.supported) return [title, el("p", { class: "lead" }, CARDS.protect.what()), unsupported()];
+  if (more().system.supported === false) return [title, el("p", { class: "lead" }, CARDS.protect.what()), unsupported()];
   if (now === "waiting") return [title, confirming()];
   if (now === "on") return [title, protectedNow()];
   const back = now === "back" && el("section", { class: "outcome problem" },
@@ -217,23 +231,33 @@ function protect(part) {
 function monitoring() {
   const now = more().monitoring, title = [home_(), el("h1", {}, CARDS.monitoring.name())];
   const add = () => confirm({
-    title: t("Ajouter la surveillance ?", "Add monitoring?"), password: true, go: t("Ajouter", "Add"), body: { what: "job", action: "monitoring" },
+    title: now.state === "on" ? t("Remettre ton mot de passe dans Grafana ?", "Put your password back in Grafana?") : t("Ajouter la surveillance ?", "Add monitoring?"), password: true, go: now.state === "on" ? t("Remettre", "Put it back") : t("Ajouter", "Add"), body: { what: "job", action: "monitoring" },
     text: t("Ce même mot de passe ouvrira Grafana.", "The same password will open Grafana."),
   });
-  if (now.state !== "on") return [title, el("p", { class: "lead" }, CARDS.monitoring.what()), outcome(kept.job), facts("monitoring"), twoWays(add, "#monitoring-guide")];
+  if (now.state !== "on") return [title, el("p", { class: "lead" }, CARDS.monitoring.what()), ended("monitoring", "unmonitoring"), facts("monitoring"), twoWays(add, "#monitoring-guide", "./install.sh --monitoring"),
+    now.kept && el("section", { class: "part folds" }, fold("old-data", t("Mesures gardées la dernière fois", "Measurements kept the last time"),
+      el("p", {}, t("Elles reviennent si tu remets la surveillance.", "They come back if you add monitoring again.")),
+      kept.on ? el("button", { type: "button", class: "small", onclick: () => confirm({ title: t("Effacer ces mesures ?", "Delete these measurements?"), password: true, go: t("Effacer", "Delete"), body: { what: "job", action: "unmonitoring", keep: false },
+        text: t("Les mesures sont effacées pour toujours.", "The measurements are deleted for good.") }) }, t("Effacer", "Delete")) : command(inProject("./install.sh --no-monitoring --delete"))))];
+  const retry = kept.on ? el("button", { type: "button", class: "small", id: "again-grafana", onclick: add }, t("Remettre mon mot de passe", "Put my password back")) : command(inProject("./install.sh --monitoring"));
   const keep = el("input", { type: "checkbox", id: "keep-data", checked: true });
   return [
-    title, el("p", { class: "lead" }, t("Tes courbes sont prêtes, avec ton identifiant habituel.", "Your charts are ready, with your usual login.")), outcome(kept.job),
+    title, el("p", { class: "lead" }, t("Tes courbes sont prêtes, avec ton identifiant habituel.", "Your charts are ready, with your usual login.")), ended("monitoring"),
+    now.account === false && el("section", { class: "outcome problem" }, el("h2", {}, mark("failed"), t("Ton compte n'est pas créé dans Grafana", "Your account is not created in Grafana")),
+      el("p", {}, t("Les mesures arrivent bien. Il manque seulement ton mot de passe.", "Measurements come in. Only your password is missing.")), retry),
     el("div", { class: "actions" }, el("a", { class: "go", href: address("grafana"), target: "_blank", rel: "noopener" }, t("Ouvrir Grafana", "Open Grafana"))),
     el("section", { class: "part" }, el("h2", {}, t("Tu y vois", "What you see there")),
       el("ul", { class: "plainlist" }, now.panels.map((one) => el("li", {}, both(one))))),
     el("section", { class: "part" }, el("h2", {}, t("Alertes", "Alerts")),
-      el("p", { class: "hint" }, t("Elles s'affichent aussi sur l'accueil du tableau de bord.", "They also show on the home page of the dashboard.")),
-      el("ul", { class: "found alerts" }, now.alerts.map((one) => el("li", {}, el("span", {}, both(one)), state(...(one.calm === null ? ["waiting", t("pas de capteur", "no sensor")] : one.calm ? ["done", t("calme", "quiet")] : ["failed", t("à regarder", "look at it")])))))),
-    el("section", { class: "part folds" }, fold("undo-monitoring", t("Retirer la surveillance", "Remove monitoring"),
-      el("label", { class: "reveal" }, keep, t("Garder les mesures", "Keep the measurements")),
+      el("p", { class: "hint" }, kept.on ? t("Elles s'affichent aussi sur l'accueil du tableau de bord.", "They also show on the home page of the dashboard.") : t("Sans keeper, elles se lisent dans Grafana, page Alerting.", "Without keeper, read them in Grafana, on the Alerting page.")),
+      el("ul", { class: "found alerts" }, now.alerts.map((one) => el("li", {}, el("span", {}, both(one)), state(...(!now.read ? ["waiting", t("pas encore lue", "not read yet")] : one.calm === null ? ["waiting", t("pas de capteur", "no sensor")] : one.calm ? ["done", t("calme", "quiet")] : ["failed", t("à regarder", "look at it")])))))),
+    el("section", { class: "part folds" },
+      now.account !== false && fold("grafana-password", t("Grafana refuse mon mot de passe", "Grafana refuses my password"), el("p", {}, t("Cela arrive si tu l'as changé ailleurs.", "It happens if you changed it elsewhere.")), retry),
+      fold("undo-monitoring", t("Retirer la surveillance", "Remove monitoring"),
+      !kept.on ? [el("p", {}, t("Les mesures sont gardées. Ajoute --delete pour les effacer aussi.", "The measurements are kept. Add --delete to delete them too.")), command(inProject("./install.sh --no-monitoring"))]
+      : [el("label", { class: "reveal" }, keep, t("Garder les mesures", "Keep the measurements")),
       el("button", { type: "button", class: "small", onclick: () => confirm({ title: t("Retirer la surveillance ?", "Remove monitoring?"), password: true, go: t("Retirer", "Remove"), body: { what: "job", action: "unmonitoring", keep: keep.checked },
-        text: keep.checked ? t("Les mesures sont gardées. Tu les retrouveras si tu la remets.", "The measurements are kept. They come back if you add it again.") : t("Les mesures sont effacées pour toujours.", "The measurements are deleted for good.") }) }, t("Retirer", "Remove")))),
+        text: keep.checked ? t("Les mesures sont gardées. Tu les retrouveras si tu la remets.", "The measurements are kept. They come back if you add it again.") : t("Les mesures sont effacées pour toujours.", "The measurements are deleted for good.") }) }, t("Retirer", "Remove"))])),
   ];
 }
 
@@ -311,13 +335,13 @@ function https(part) {
     el("p", { class: "hint after" }, t("En attendant, les adresses habituelles marchent.", "Meanwhile, the usual addresses work.")), undoHttps()];
   }
   if (now.state === "on") {
-    return [title, outcome(kept.job), el("p", { class: "passed" }, mark("done"), t("Cadenas en place, renouvelé tout seul", "Padlock in place, renewed by itself")),
+    return [title, ended("https", "names"), el("p", { class: "passed" }, mark("done"), t("Cadenas en place, renouvelé tout seul", "Padlock in place, renewed by itself")),
       el("ul", { class: "found addresses" }, places(now.domain).map(([id, name]) => el("li", {}, el("span", {}, id === "dashboard" ? t("Tableau de bord", "Dashboard") : nameOf(id)), outside(`https://${name}`, name)))),
       el("p", { class: "note" }, el("b", {}, t("À savoir : ", "Good to know: ")), t(`Dans ta box, réserve l'adresse ${info.lan_ip} pour cet ordinateur. Si elle change, ces noms ne mènent plus nulle part.`, `In your router, reserve the address ${info.lan_ip} for this computer. If it changes, these names lead nowhere.`)),
       undoHttps()];
   }
   if (part === "go") return domainForm();
-  return [title, el("p", { class: "lead" }, CARDS.https.what()), outcome(kept.job), facts("https"), twoWays("#https-go", "#https-guide")];
+  return [title, el("p", { class: "lead" }, CARDS.https.what()), ended("https", "unhttps"), facts("https"), twoWays("#https-go", "#https-guide")];
 }
 
 const undoHttps = () => el("section", { class: "part folds" }, fold("undo-https", t("Retirer le nom et le HTTPS", "Remove the name and HTTPS"),
@@ -331,7 +355,8 @@ const steps = {}; // which step of each card is on screen
 function lesson(card) {
   const all = LESSONS_MORE[card], { done = [], busy = "", problems = [] } = more().guide?.[card] || {};
   steps[card] ??= Math.min(all.filter((one) => done.includes(one.id)).length, all.length - 1);
-  const at = steps[card], now = all[at], last = at === all.length - 1, passed = done.includes(now.id);
+  const at = steps[card], now = all[at], last = at === all.length - 1, passed = done.includes(now.id) || !kept.on; // nobody to check
+  const seen = more().guide?.[card]?.seen?.[now.id];
   const go = (by) => { steps[card] += by; draw(); };
   const values = { user: more().user, ip: info.lan_ip, project: more().project };
   const filled = (text) => text.replace(/<(user|ip|project)>/g, (_, key) => values[key]);
@@ -341,11 +366,12 @@ function lesson(card) {
     el("h1", {}, now[lang].title),
     el("p", { class: "lead" }, tell(now[lang].why)),
     el("ol", { class: "todo" }, now[lang].todo.map((item) => el("li", {}, [item].flat().map((part) => (part.startsWith("$ ") ? command(filled(part.slice(2))) : el("p", {}, rich(part))))))),
-    passed && !busy && el("p", { class: "passed" }, mark("done"), t("Fait et vérifié", "Done and checked")),
+    passed && kept.on && !busy && el("p", { class: "passed" }, mark("done"), now.id === "read" ? t("Lu", "Read") : t("Fait et vérifié", "Done and checked")),
+    passed && !busy && seen && el("p", { class: "hint" }, both(seen)),
     !busy && problems.length > 0 && el("div", { class: "problem", role: "alert" }, el("b", {}, t("Pas encore", "Not yet")), problems.map((one) => el("p", {}, both(one)))),
     el("div", { class: "actions" },
       passed ? last ? el("a", { class: "go", href: `#${card}` }, t("Terminer", "Finish")) : el("button", { class: "go", type: "button", id: "next-step", onclick: () => go(1) }, t("Étape suivante", "Next step"))
-        : el("button", { class: "go", type: "button", id: "check-step", "aria-disabled": busy ? "true" : null, onclick: () => busy || request({ what: "lesson", card, step: now.id }) }, busy ? t("Un instant…", "One moment…") : t("Vérifier", "Check"))),
+        : el("button", { class: "go", type: "button", id: "check-step", "aria-disabled": busy ? "true" : null, onclick: () => busy || request({ what: "lesson", card, step: now.id }) }, busy ? t("Un instant…", "One moment…") : now.id === "read" ? t("C'est lu", "I have read it") : t("Vérifier", "Check"))),
     fold(`more-${card}-${now.id}`, t("En savoir plus", "Learn more"), el("p", {}, rich(now[lang].more)), el("p", {}, outside(now.link, t("Documentation officielle", "Official documentation")))),
     at > 0 && el("p", { class: "plain-actions" }, el("button", { class: "link", type: "button", onclick: () => go(-1) }, t("Étape précédente", "Previous step"))),
   ];
@@ -360,5 +386,5 @@ function advanced({ card, part }) {
   if (job?.state === "running" && job.steps.length > 0 && (!card || ACTIONS.includes(job.action))) return [el("h1", {}, t("Je m'en occupe", "Working on it")), progress(job)];
   if (!card) return cards();
   if (part === "guide") return lesson(card);
-  return { checkup, protect, monitoring, https }[card](part);
+  return [!kept.awake && kept.on && asleep(), refused(), { checkup, protect, monitoring, https }[card](part)];
 }

@@ -19,6 +19,8 @@ import time
 import traceback
 
 import backup
+import checkup
+import monitoring
 import release
 import store
 import tools
@@ -34,7 +36,8 @@ PREVIOUS = "arr-previous"  # images kept for a way back
 SPARE = 2_000_000_000  # bytes that an update must leave free
 MAX_SECONDS = 2 * 3600
 # Everything that can be asked for. Nothing else is ever run.
-ACTIONS = ("check", "apps", "project", "undo", "restore", "repair", "options", "forget", *upkeep.TASKS)
+ACTIONS = ("check", "apps", "project", "undo", "restore", "repair", "options", "forget",
+           "checkup", "monitoring", "unmonitoring", *upkeep.TASKS)
 
 STEPS = {
     "space": ("Vérifier la place libre", "Check the free space"),
@@ -50,6 +53,15 @@ STEPS = {
     "folders": ("Préparer les dossiers", "Prepare the folders"),
     "options": ("Ajouter ou retirer les outils", "Add or remove the tools"),
     "forget": ("Supprimer ses réglages", "Delete its settings"),
+    "settings": ("Lire les réglages de l'ordinateur", "Read the settings of the computer"),
+    "doors": ("Essayer chaque application sans mot de passe", "Try each app without a password"),
+    "docker": ("Regarder les conteneurs", "Look at the containers"),
+    "flaws": ("Chercher les failles connues", "Look for known flaws"),
+    "begin": ("Démarrer les services", "Start the services"),
+    "account": ("Créer ton compte dans Grafana", "Create your account in Grafana"),
+    "measure": ("Vérifier que les mesures arrivent", "Check that measurements come in"),
+    "stop": ("Préparer le retrait", "Prepare the removal"),
+    "clean": ("Retirer les services", "Remove the services"),
 }
 PLANS = {
     "apps": ("space", "before", "pull", "backup", "restart", "check"),
@@ -59,6 +71,9 @@ PLANS = {
     "repair": ("restart", "check"),
     "options": ("space", "folders", "pull", "options", "check"),
     "forget": ("backup", "forget"),
+    "checkup": ("settings", "doors", "docker", "flaws"),
+    "monitoring": ("space", "backup", "pull", "begin", "account", "measure"),
+    "unmonitoring": ("backup", "stop", "clean"),
 }
 
 
@@ -197,6 +212,10 @@ class Job:
         if status == "running":
             print(f"-> {STEPS[name][0 if self.env.get('SETUP_LANG') == 'fr' else 1]}", flush=True)
 
+    def plan(self):
+        """The steps to show. The search for known flaws is only there if asked."""
+        return [(name, *STEPS[name]) for name in PLANS[self.action] if name != "flaws" or self.options.get("flaws") is True]
+
     # ---- Running ----
 
     def run(self, resume=False):
@@ -204,7 +223,7 @@ class Job:
             if resume:
                 self.go_on()
             elif self.action in PLANS:
-                self.journal = store.Journal(self.action, [(name, *STEPS[name]) for name in PLANS[self.action]])
+                self.journal = store.Journal(self.action, self.plan())
                 getattr(self, f"do_{self.action}")()
             elif self.action == "check":
                 self.journal = store.Journal("check", [])
@@ -290,6 +309,11 @@ class Job:
 
     def enough_space(self, more=0):
         self.step("space")
+        self.room(more)
+        self.step("space", "done")
+
+    @staticmethod
+    def room(more=0):
         need = 2 * backup.size() + more + SPARE
         # The image store of Docker is seen through this container's own disk.
         free = min(backup.free(ROOT), backup.free("/"))
@@ -298,7 +322,6 @@ class Job:
                 f"Il manque de la place : {free / 1e9:.1f} Go libres, il en faut {need / 1e9:.1f}. Rien n'a été changé.",
                 f"Not enough space: {free / 1e9:.1f} GB free, {need / 1e9:.1f} needed. Nothing was changed.",
             )
-        self.step("space", "done")
 
     def look_before(self):
         """A connection that is already broken is not the fault of the update."""
@@ -456,7 +479,7 @@ class Job:
 
     def ours(self):
         """The services that run the files of this project."""
-        return [name for name in ("dashboard", "keeper") if name in self.memo["services"]]
+        return [name for name in ("dashboard", "keeper", *monitoring.SERVICES) if name in self.memo["services"]]
 
     def do_project(self):
         self.step("release")
@@ -747,6 +770,17 @@ class Job:
         return self.close("done", both(f"Réglages de {name} supprimés. Une copie reste dans {kept}. Tes fichiers sont intacts.",
                                        f"Settings of {name} deleted. A copy stays in {kept}. Your files are untouched."))
 
+    # ---- Go further ----
+
+    def do_checkup(self):
+        checkup.run(self)
+
+    def do_monitoring(self):
+        monitoring.add(self)
+
+    def do_unmonitoring(self):
+        monitoring.remove(self)
+
     # ---- After a power cut ----
 
     def go_on(self):
@@ -754,9 +788,9 @@ class Job:
         self.memo = store.load("private/job.json") or {}
         self.journal = store.Journal.again()
         stage = self.memo.get("stage")
-        if stage in ("pull", "backup"):
+        if stage in ("pull", "backup", "again"):
             # Nothing was changed yet: start over.
-            self.journal = store.Journal(self.action, [(name, *STEPS[name]) for name in PLANS[self.action]])
+            self.journal = store.Journal(self.action, self.plan())
             return getattr(self, f"do_{self.action}")()
         if stage == "restart":
             return self.finish_project() if self.action == "project" else self.start_new()
@@ -768,7 +802,7 @@ class Job:
             # Start again from what .env said before.
             self.write_env(COMPOSE_PROFILES=",".join(self.memo["before"]))
         if stage in ("undo", "restore", "options"):
-            self.journal = store.Journal(self.action, [(name, *STEPS[name]) for name in PLANS[self.action]])
+            self.journal = store.Journal(self.action, self.plan())
             return getattr(self, f"do_{self.action}")()
         return self.close("failed", both("Le travail a été interrompu. Rien n'a été changé.",
                                          "The job was interrupted. Nothing was changed."))
@@ -798,6 +832,8 @@ def follow(engine):
         print(f"  {upkeep.human(item['size'], words):>9}  {item['name']}  ({item['note'][words]})")
     if last["detail"]:
         print(last["detail"])
+    if last["action"] == "checkup" and last["state"] == "done":
+        print(checkup.printed("fr" if lang == "fr" else "en"))
     return 0 if last["state"] == "done" else 1
 
 

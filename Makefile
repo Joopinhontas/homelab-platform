@@ -16,10 +16,10 @@ destroy:
 	terraform -chdir=terraform destroy -auto-approve
 
 monitoring-up:
-	docker compose -f docker-compose.monitoring.yml up -d
+	./install.sh --monitoring
 
 monitoring-down:
-	docker compose -f docker-compose.monitoring.yml down
+	./install.sh --no-monitoring
 
 backup:
 	./scripts/backup.sh

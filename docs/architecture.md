@@ -16,14 +16,16 @@
         labelled for                  just add labels)
         Traefik
 
-                    docker network: monitoring
+                    docker network: monitoring (no way out)
               ┌─────────────┬─────────────┬──────────────┐
               ▼             ▼             ▼              ▼
-         Prometheus      Loki         Promtail       cAdvisor /
-         :9090           :3100      (log shipper,    node-exporter
-         (metrics)     (log store)   reads every      (host + container
-                                      container's      metrics)
-                                      stdout)
+         Prometheus      Loki          Alloy        node-exporter
+         (metrics,     (log store)  (log shipper)   (host metrics, and
+          alerts)                        │           what the keeper
+                                         ▼           measures per app)
+                                   docker-reader
+                                   (read-only filter in
+                                    front of the socket)
 ```
 
 Two layers, on purpose:
@@ -31,9 +33,9 @@ Two layers, on purpose:
 - **`terraform/`** provisions the stuff that rarely changes: the edge
   network, Traefik, watchtower. Run once per host, re-applied only when the
   base layer changes.
-- **`docker-compose.monitoring.yml`** runs the observability stack
-  independently. You can tear it down and rebuild it without touching the
-  reverse proxy or any app container.
+- **`docker-compose.monitoring.yml`** is added to the media stack by
+  `./install.sh --monitoring`, and removed by `--no-monitoring`. Neither
+  restarts an app.
 
 Admin surfaces (Traefik dashboard, Grafana, Portainer if you add it) are
 never bound to `0.0.0.0`. Bind them to your LAN/VPN interface, put them

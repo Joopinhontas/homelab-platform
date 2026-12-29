@@ -38,7 +38,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose -f docker-compose.monitoring.yml config -q
       - name: Media stack, alone then with every option
         env:
           PROWLARR_API_KEY: test
@@ -52,8 +51,10 @@ jobs:
           DATA_DIR: /tmp/data
         run: |
           docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.monitoring.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.vpn.yml -f docker-compose.gpu.yml config -q
-          docker compose --profile '*' -f docker-compose.yml -f docker-compose.folders.yml -f docker-compose.vpn.yml config -q
+          docker compose --profile '*' -f docker-compose.yml -f docker-compose.folders.yml -f docker-compose.vpn.yml -f docker-compose.monitoring.yml config -q
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" prom/prometheus:v3.13.7 check config /p/prometheus.yml
 
   shellcheck:
     runs-on: ubuntu-latest

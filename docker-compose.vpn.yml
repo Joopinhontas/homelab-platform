@@ -53,3 +53,8 @@ services:
       gluetun:
         condition: service_healthy
         restart: true
+
+  # The page then shows the VPN, and what to check.
+  dashboard:
+    environment:
+      VPN: "on"

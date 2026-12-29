@@ -8,7 +8,7 @@ let info = null; // ports and addresses, open to the house
 let status = null; // which apps answer
 let sheet = null; // folders and keys, only after signing in
 
-const nameOf = (id) => ABOUT[id].name;
+const nameOf = (id) => ABOUT[id]?.name || id;
 const address = (id, host = location.hostname) => `http://${host.includes(":") && host[0] !== "[" ? `[${host}]` : host}:${info.ports[id]}`;
 const outside = (href, label) => el("a", { href, target: "_blank", rel: "noopener" }, label);
 
@@ -71,14 +71,15 @@ function health() {
     return { title: t("Il manque tes sources", "Your sources are missing"), lead: t("Sans elles, aucune recherche ne trouve rien. Deux minutes suffisent.", "Without them, no search finds anything. It takes two minutes."), go: ["#sources", t("Ajouter mes sources", "Add my sources")] };
   }
   const [alert] = Object.entries(info.alerts);
-  if (alert) return { title: alert[0] === "disk" ? t("Le disque se remplit", "The disk is filling up") : t("Un point à regarder", "One thing to look at"), lead: both(alert[1]), go: ["#upkeep", t("Voir l'entretien", "Open upkeep")] };
+  if (alert) return { title: ["disk", "DiskFull"].includes(alert[0]) ? t("Le disque se remplit", "The disk is filling up") : t("Un point à regarder", "One thing to look at"), lead: both(alert[1]),
+    go: jobs[alert[0]] || tasks[alert[0]] ? ["#upkeep", t("Voir l'entretien", "Open upkeep")] : ["#monitoring", t("Voir la surveillance", "Open monitoring")] };
   return { title: t("Tout va bien", "All is well"), good: true };
 }
 
 function home() {
   const now = health();
   const daily = ["lire", "kavita", "audiobookshelf", "navidrome"].filter((id) => info.ports[id] > 0);
-  const rest = ["prowlarr", "radarr", "sonarr", "bazarr", "qbittorrent", "lidarr", "portainer", ...(info.vpn ? ["gluetun"] : []), "flaresolverr", "recyclarr", "unpackerr"]
+  const rest = ["prowlarr", "radarr", "sonarr", "bazarr", "qbittorrent", "lidarr", "portainer", "grafana", ...(info.vpn ? ["gluetun"] : []), "flaresolverr", "recyclarr", "unpackerr"]
     .filter((id) => info.ports[id] > 0 || status?.online?.[id] !== undefined);
   const door = (id, label) => outside(address(id), label);
   const [ask_, watch] = [door("seerr", t("Demander un film ou une série", "Ask for a movie or a show")), door("jellyfin", t("Regarder", "Watch"))];

@@ -1,18 +1,21 @@
+# Stores the logs of the apps for seven days, on this computer only.
+
 auth_enabled: false
 
 server:
   http_listen_port: 3100
+  log_level: warn
 
 common:
   path_prefix: /loki
-  storage:
-    filesystem:
-      chunks_directory: /loki/chunks
-      rules_directory: /loki/rules
   replication_factor: 1
   ring:
     kvstore:
       store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
 
 schema_config:
   configs:
@@ -24,11 +27,22 @@ schema_config:
         prefix: index_
         period: 24h
 
+# Without this block, the retention period below deletes nothing.
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
 limits_config:
   retention_period: 168h
+  # At its first start, Alloy sends the older logs of every app at once.
   ingestion_rate_mb: 16
   ingestion_burst_size_mb: 32
-  # promtail backfills the full log history of every running container on
-  # first start; without this a host with a few weeks of logs floods Loki's
-  # default rate limit and the readiness probe flaps for a couple of minutes.
-  reject_old_samples: false
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+  allow_structured_metadata: true
+  volume_enabled: false
+
+# No statistics sent to the makers of Loki.
+analytics:
+  reporting_enabled: false

@@ -5,6 +5,8 @@ Python standard library only. Nothing here is reachable from the network.
 
 import http.client
 import json
+import os
+import shutil
 import socket
 import struct
 import time
@@ -52,6 +54,18 @@ class Engine:
         raw = self.ask(method, path, body, **more)
         return json.loads(raw) if raw else None
 
+    def info(self):
+        """The system that Docker runs on, its version and its settings."""
+        return self.json("GET", "/info")
+
+    def drop(self, kind, name):
+        """Removes a volume or a network, unless something still uses it."""
+        try:
+            self.ask("DELETE", f"/{kind}/{name}")
+        except EngineError as error:
+            if error.status not in (403, 404, 409):
+                raise
+
     # ---- Containers ----
 
     def container(self, name):
@@ -75,16 +89,21 @@ class Engine:
             if error.status not in (404, 409):
                 raise
 
-    def start(self, name, image, command, host, env=(), user="", workdir="", network=""):
+    def start(self, name, image, command, host, env=(), user="", workdir="", network="", ports=()):
         """Creates and starts a container. Fails if one already has this name."""
         body = {
             "Image": image, "Cmd": command, "Env": list(env), "User": user,
-            "WorkingDir": workdir, "HostConfig": host,
+            "WorkingDir": workdir, "HostConfig": host, "ExposedPorts": {port: {} for port in ports},
         }
         if network:
             host["NetworkMode"] = network
         made = self.json("POST", "/containers/create", body, **({"name": name} if name else {}))
-        self.ask("POST", f"/containers/{made['Id']}/start")
+        try:
+            self.ask("POST", f"/containers/{made['Id']}/start")
+        except EngineError:
+            if not name:  # nobody could find it again
+                self.remove(made["Id"])
+            raise
         return made["Id"]
 
     def run(self, image, command, host, timeout=900, **more):
@@ -139,6 +158,19 @@ class Engine:
         if self.image(name) is None:
             self.pull(name)
 
+    def save(self, name, path):
+        """Writes a copy of an image to a file."""
+        connection = _Local("docker", timeout=900)
+        try:
+            connection.request("GET", f"/images/{urllib.parse.quote(name)}/get")
+            response = connection.getresponse()
+            if response.status >= 400:
+                raise EngineError(response.status, response.read(600).decode("utf-8", "replace"))
+            with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as handle:
+                shutil.copyfileobj(response, handle, 1 << 20)
+        finally:
+            connection.close()
+
     def tag(self, image, name):
         place, tag = split(name)
         self.ask("POST", f"/images/{image}/tag", repo=place, tag=tag)
@@ -160,6 +192,8 @@ class Engine:
 
 
 def split(name):
+    if "@" in name:  # pinned by its fingerprint
+        return name, ""
     place, _, tag = name.rpartition(":")
     return (place, tag) if place and "/" not in tag else (name, "latest")
 

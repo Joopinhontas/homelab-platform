@@ -1,90 +1,169 @@
+# Added on top of docker-compose.yml when you turn monitoring on, from the
+# dashboard ("Go further") or with ./install.sh --monitoring. It is then listed
+# in COMPOSE_FILE, inside .env. Never use it alone.
+#
+# Only Grafana has a "ports" block. The others talk to each other on a network
+# of their own, and nobody can open them from outside. None of them is
+# privileged, and none sees your files: node-exporter only asks how full the
+# disks are.
+
+x-quiet: &quiet
+  restart: unless-stopped
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
 services:
-  prometheus:
-    image: prom/prometheus:v2.54.1
-    container_name: prometheus
-    restart: unless-stopped
-    volumes:
-      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - prometheus_data:/prometheus
-    ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
-    networks:
-      - monitoring
-
-  loki:
-    image: grafana/loki:3.1.1
-    container_name: loki
-    restart: unless-stopped
-    command: -config.file=/etc/loki/local-config.yaml
-    volumes:
-      - ./monitoring/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
-      - loki_data:/loki
-    ports:
-      - "${LOKI_PORT:-3100}:3100"
-    networks:
-      - monitoring
-
-  promtail:
-    image: grafana/promtail:3.1.1
-    container_name: promtail
-    restart: unless-stopped
-    command: -config.file=/etc/promtail/config.yml
-    volumes:
-      - ./monitoring/loki/promtail-config.yml:/etc/promtail/config.yml:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    depends_on:
-      - loki
-    networks:
-      - monitoring
-
-  node-exporter:
-    image: prom/node-exporter:v1.8.2
-    container_name: node-exporter
-    restart: unless-stopped
-    pid: host
-    volumes:
-      - /:/host:ro,rslave
-    command:
-      - "--path.rootfs=/host"
-    networks:
-      - monitoring
-
-  cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.49.1
-    container_name: cadvisor
-    restart: unless-stopped
-    privileged: true
-    volumes:
-      - /:/rootfs:ro
-      - /var/run:/var/run:ro
-      - /sys:/sys:ro
-      - /var/lib/docker/:/var/lib/docker:ro
-    networks:
-      - monitoring
-
+  # ---- Draws the charts ----
   grafana:
-    image: grafana/grafana:11.2.0
+    <<: *quiet
+    # The last 13.x, with fixes until March 2028. Its "slim" version cannot read
+    # Prometheus.
+    image: grafana/grafana:13.4.1
     container_name: grafana
-    restart: unless-stopped
+    user: ${PUID:-1000}:${PGID:-1000}
+    tmpfs:
+      - /tmp:size=64m,mode=1777
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
-      - GF_USERS_ALLOW_SIGN_UP=false
+      TZ: ${TZ:-Etc/UTC}
+      ARR_LANG: ${SETUP_LANG:-en}
+      # A first password that nobody knows: yours takes its place.
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/arr/first-password
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/${SETUP_LANG:-en}/server.json
+      GF_USERS_DEFAULT_LANGUAGE: detect
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # It keeps to itself: no statistics, no news, no pictures from outside.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_LOG_LEVEL: warn
     volumes:
-      - grafana_data:/var/lib/grafana
+      - ./config/grafana:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./state/secrets/grafana:/run/arr/first-password:ro
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
+      - ${GRAFANA_PORT:-3000}:3000
+    networks:
+      - default
+      - monitoring
+
+  # ---- Stores the numbers, and watches the alerts ----
+  # The long term support version, with fixes until July 2027.
+  prometheus:
+    <<: *quiet
+    image: prom/prometheus:v3.13.7
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # The first limit reached deletes the oldest measurements.
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    networks:
+      # The keeper reads the alerts here, to show them on the dashboard.
+      - default
+      - monitoring
+
+  # ---- Stores the logs, for seven days ----
+  loki:
+    <<: *quiet
+    image: grafana/loki:3.7.11
+    container_name: loki
+    command: -config.file=/etc/loki/loki-config.yml
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      - ./monitoring/loki:/etc/loki:ro
+      - loki_data:/loki
+    networks:
+      - monitoring
+
+  # ---- Collects the logs of the apps ----
+  alloy:
+    <<: *quiet
+    image: grafana/alloy:v1.23.0
+    container_name: alloy
+    user: "473:473"
+    command: run --disable-reporting --server.http.listen-addr=0.0.0.0:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      - ./monitoring/alloy:/etc/alloy:ro
+      - alloy_data:/var/lib/alloy/data
     depends_on:
-      - prometheus
       - loki
+      - docker-reader
+    networks:
+      - monitoring
+
+  # ---- Lets Alloy read the logs, and nothing else ----
+  # It holds the Docker socket, which gives every power. So it answers Alloy
+  # only, and refuses all that is not one of these four questions.
+  docker-reader:
+    <<: *quiet
+    image: wollomatic/socket-proxy:1.14.0
+    container_name: docker-reader
+    user: 65534:${DOCKER_GID:-0}
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=alloy
+      - -allowHEAD=/_ping
+      - -allowGET=(/v1\.[0-9]+)?/(_ping|networks|containers/json|containers/[0-9a-f]+/(json|logs))
+    volumes:
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    networks:
+      - monitoring
+
+  # ---- Measures the computer ----
+  node-exporter:
+    <<: *quiet
+    image: prom/node-exporter:v1.13.1
+    container_name: node-exporter
+    command:
+      # Only what the charts use.
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.loadavg
+      - --collector.uname
+      - --collector.time
+      - --collector.hwmon
+      - --collector.thermal_zone
+      - --collector.filesystem
+      - --collector.filesystem.mount-points-include=^/disks/
+      - --collector.filesystem.fs-types-exclude=^proc$$
+      - --collector.textfile
+      # What each app takes, written there by the keeper.
+      - --collector.textfile.directory=/disks/system
+    volumes:
+      # One folder of each disk is enough to know how full it is. A folder that
+      # is missing stops this service: nothing is created on the wrong disk.
+      - &disk {type: bind, source: ./state/metrics, target: /disks/system, read_only: true, bind: {create_host_path: false}}
+      - {<<: *disk, source: "${DATA_DIR:-./data}", target: /disks/media}
+      - {<<: *disk, source: "${MOVIES_DIR:-./state/metrics}", target: /disks/movies}
+      - {<<: *disk, source: "${SHOWS_DIR:-./state/metrics}", target: /disks/shows}
+      - {<<: *disk, source: "${DOWNLOADS_DIR:-./state/metrics}", target: /disks/downloads}
     networks:
       - monitoring
 
 networks:
   monitoring:
-    name: monitoring
+    internal: true
 
 volumes:
   prometheus_data:
   loki_data:
-  grafana_data:
+  alloy_data:

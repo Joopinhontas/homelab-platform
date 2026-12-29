@@ -2,13 +2,20 @@
 
 ## The media stack
 
-### Two services are as powerful as root
+### Services as powerful as root
 
 - **`keeper`** updates the apps, adds or removes tools and runs the upkeep
   tasks. For that it holds the Docker socket, and **whoever controls the
   Docker socket controls this whole computer**, exactly like root.
 - **Portainer**, if you add it, holds the same socket. Its account is your
   usual login: keep that password to yourself.
+
+- **`docker-reader`** comes with monitoring only. It holds the socket too, but
+  answers a single container (Alloy, which collects the logs) and only lets
+  four questions through: is Docker there, the networks, the list of
+  containers, and the details and logs of one. It can start, stop or change
+  nothing. The details of a container include its settings, keys of the apps
+  among them: Alloy does not store them, and has no published port.
 
 No other service of this stack has the socket. The dashboard does not.
 
@@ -26,6 +33,20 @@ What limits `keeper`:
 Prefer to do without it? Turn off "Keeper" in the tools of the installation
 (or run `ARR_TOOLS=bazarr,recyclarr,unpackerr,flaresolverr ./install.sh --yes`).
 The dashboard then shows the commands to type yourself.
+
+### Security checkup and monitoring
+
+- The checkup changes nothing. A container without network, without rights and
+  under your account reads a short list of settings of the computer, and none
+  of them is a key. What only the administrator can read is asked from the
+  terminal (`./install.sh --checkup`), never from the page.
+- The tool that looks for known flaws is pinned by its fingerprint, never gets
+  the Docker socket and has no network while it reads your apps.
+- Monitoring has no default password. Grafana starts with a random one, in a
+  file that only you can read, replaced by yours within a minute. Prometheus,
+  Loki and Alloy have no password of their own: that is why they publish no
+  port. No container is privileged.
+- Before a log line is stored, what looks like a key is replaced by `***`.
 
 ### Updates of this project
 
@@ -77,8 +98,8 @@ the internet. Adapt it to your own host.
       CVEs between manual maintenance windows.
 - [ ] Secrets (`.env`, `*.tfvars`, kubeconfigs, API keys) never committed:
       check `.gitignore` before your first push, not after.
-- [ ] Watchtower (or equivalent) keeps container images patched
-      automatically; you still need to patch the host OS yourself.
+- [ ] Container images are updated regularly: from the dashboard, or with
+      `./install.sh --update`. You still need to patch the host OS yourself.
 
 None of this is exotic. It's the same dozen items most breaches trace back
 to skipping.

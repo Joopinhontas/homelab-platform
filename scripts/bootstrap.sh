@@ -8,6 +8,6 @@ terraform -chdir=terraform init -input=false
 terraform -chdir=terraform apply -auto-approve
 
 echo "==> Starting the monitoring stack (Prometheus, Loki, Grafana)"
-docker compose -f docker-compose.monitoring.yml up -d
+./install.sh --monitoring
 
 echo "==> Done. Traefik dashboard: http://localhost:8081 | Grafana: http://localhost:3000"

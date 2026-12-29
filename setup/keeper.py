@@ -12,8 +12,11 @@ import os
 import sys
 import time
 
+import checkup
 import clock
 import jobs
+import lessons
+import monitoring
 import store
 import tools
 import upkeep
@@ -34,7 +37,7 @@ class Keeper:
         self.engine, self.now = engine or Engine(), now
         self.tz = clock.zone(os.environ.get("TZ"))
         self.plan = self.read_plan()
-        self.looked, self.seen = 0, {}
+        self.looked, self.seen, self.measured = 0, {}, 0
         self.waiting = store.load("private/waiting.json")
         self._after = store.load("private/after.json")
 
@@ -142,13 +145,15 @@ class Keeper:
         elif what == "linked":
             # The dashboard says which tools it could connect.
             done = store.load("shown/linked.json", {})
-            if data.get("tool") in tools.TOOLS:
+            if data.get("tool") in (*tools.TOOLS, "grafana"):
                 done[data["tool"]] = {"ok": data.get("ok") is True, "why": str(data.get("why", ""))[:300], "when": int(self.now())}
                 store.save("shown/linked.json", done)
         elif what == "login":
             # Only Lire needs it, and its script checks both words again.
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "lire_login.py"), encoding="utf-8") as handle:
                 self.engine.execute("lire", ["python", "-c", handle.read(), str(data["username"])[:64], str(data["hash"])[:120]])
+        elif what == "lesson":
+            lessons.verify(self.engine, jobs.settings(), data["card"], data["step"])
         elif what == "cancel":
             self.wait(None)
         elif what == "job" and data.get("action") == "update":
@@ -191,6 +196,10 @@ class Keeper:
             return {"tools": tools.chosen(data.get("tools"))}
         if action == "forget":
             return {"tool": data.get("tool") if data.get("tool") in tools.EXTRAS else ""}
+        if action == "checkup":
+            return {"flaws": data.get("flaws") is True}
+        if action == "unmonitoring":
+            return {"keep": data.get("keep") is not False}
         if action in upkeep.TASKS:
             line = self.plan[action]
             return {"go": data.get("go") is True, "search": data.get("search") is True, "limits": line["limits"]}
@@ -273,11 +282,25 @@ class Keeper:
         except (EngineError, OSError, ValueError):
             return None
 
+    # ---- Monitoring, when it is on ----
+
+    def measure(self):
+        """What each app takes, for Prometheus, and its alerts for the page."""
+        if self.now() - self.measured < 30 or not store.load("shown/monitoring.json"):
+            return
+        self.measured = self.now()
+        try:
+            monitoring.measure(self.engine)
+            store.save("shown/alerts.json", {"when": int(self.now()), "found": monitoring.alerts()})
+        except (EngineError, ApiError, OSError, ValueError, KeyError, TypeError):
+            pass  # it is starting, or being removed: the next turn tries again
+
     # ---- One turn, every second ----
 
     def turn(self):
         self.recover()
         self.requests()
+        self.measure()
         seen = self.presence()
         if self.busy():
             return
@@ -321,6 +344,11 @@ def main():
     store.save("shown/tools.json", tools.chosen(jobs.settings().get("COMPOSE_PROFILES", tools.INCLUDED)))
     keeper = Keeper()
     keeper.show()
+    try:
+        system = keeper.engine.info()["OperatingSystem"]
+        store.save("shown/system.json", {"name": system, "supported": checkup.supported(system)})
+    except (EngineError, OSError) as error:
+        print(f"docker: {error}", file=sys.stderr, flush=True)
     while True:
         try:
             store.save("shown/alive.json", {"when": int(time.time())}) if int(time.time()) % 5 == 0 else None

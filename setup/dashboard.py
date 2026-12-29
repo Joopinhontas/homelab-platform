@@ -21,8 +21,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import further
 import links
 import look
+import monitoring
 import pages
 import store
 import tools
@@ -48,13 +50,14 @@ APPS = {
     "lidarr": (8686, "/ping"),
     "navidrome": (4533, "/ping"),
     "portainer": (9000, "/api/system/status"),
+    "grafana": (monitoring.PORT, "/api/health"),
 }
 # Without a page of their own.
 HELPERS = {"flaresolverr": 8191, "recyclarr": None, "unpackerr": None}
 KEYS = ("radarr", "sonarr", "prowlarr", "bazarr", "lidarr")
 # The password is asked again before these: they change the apps.
-SERIOUS = ("update", "apps", "project", "undo", "restore", "options", "forget")
-VPN = "vpn" in env("COMPOSE_FILES", "")
+SERIOUS = ("update", "apps", "project", "undo", "restore", "options", "forget", "monitoring", "unmonitoring")
+VPN = env("VPN") == "on"
 
 
 def answers(name, port, path):
@@ -82,8 +85,15 @@ def chosen():
     return store.load("shown/tools.json", list(tools.INCLUDED))
 
 
+def monitored():
+    """Port and state of the monitoring, or None when it is off."""
+    return store.load("shown/monitoring.json")
+
+
 def here(name):
     """Is this app part of the stack, with the choices you made?"""
+    if name == "grafana":
+        return monitored() is not None
     owner = next((key for key, tool in tools.TOOLS.items() if name in tool.services), None)
     return owner is None or owner in chosen()
 
@@ -184,7 +194,18 @@ class Door:
 
 def ports():
     names = [*filter(here, APPS), "torrent", "dashboard"]
-    return {name: int(env(f"{name.upper()}_PORT", "0") or 0) for name in names}
+    found = {name: int(env(f"{name.upper()}_PORT", "0") or 0) for name in names}
+    if monitored():
+        found["grafana"] = monitored()["port"]  # added later: not known when this page started
+    return found
+
+
+def measured_alerts():
+    """Those of the monitoring. Old ones are not believed."""
+    last = store.load("shown/alerts.json") or {}
+    if not monitored() or time.time() - last.get("when", 0) > 300:
+        return {}
+    return monitoring.spoken(last["found"], tools.spelled)
 
 
 def public():
@@ -201,7 +222,7 @@ def public():
         # Only what helps the house: how many, never which versions.
         "updates": sum(bool(app["newer"]) for app in updates.get("apps", {}).values())
         + bool(((updates.get("project") or {}).get("latest") or {}).get("newer")),
-        "alerts": {name: one["message"] for name, one in tasks.items() if one.get("level", "ok") != "ok" or one["state"] == "failed"},
+        "alerts": {name: one["message"] for name, one in tasks.items() if one.get("level", "ok") != "ok" or one["state"] == "failed"} | measured_alerts(),
         "job": {key: job.get(key) for key in ("id", "action", "state", "started", "finished", "message", "steps")} if job else None,
     }
 
@@ -230,7 +251,8 @@ def keeper():
     alive = (store.load("shown/alive.json") or {}).get("when", 0)
     shown = {name: store.load(f"shown/{name}.json") for name in
              ("job", "history", "updates", "undo", "tasks", "plan", "now", "said", "backups", "waiting", "linked", "left")}
-    return {**shown, "on": "keeper" in chosen(), "awake": time.time() - alive < 30, "linking": sorted(LINKER.busy), "look": look.is_on()}
+    return {**shown, "on": "keeper" in chosen(), "awake": time.time() - alive < 30, "linking": sorted(LINKER.busy), "look": look.is_on(),
+            "more": further.shown(env("PROJECT_DIR", ""))}
 
 
 def log_lines():
@@ -249,7 +271,8 @@ def leave(request):
     os.rename(path, path + ".json")
 
 
-WORDS = ("what", "action", "idle", "backup", "tools", "tool", "go", "search", "task", "on", "every", "at", "limits", "confirmed")
+WORDS = ("what", "action", "idle", "backup", "tools", "tool", "go", "search", "task", "on", "every", "at", "limits", "confirmed",
+         "flaws", "keep", "card", "step")
 
 
 def lend(app, username, hashed):
@@ -287,6 +310,14 @@ class Linker:
                     self.link(name, username, password)
         finally:
             self.busy.difference_update(names)
+
+    def monitoring(self, username, password):
+        self.busy.add("grafana")
+        try:
+            if monitoring.opening():
+                self.link("grafana", username, password)
+        finally:
+            self.busy.discard("grafana")
 
     def link(self, name, username, password):
         try:
@@ -410,6 +441,8 @@ class Handler(pages.Handler):
         if len(os.listdir(store.place("inbox"))) > 50:
             return self.reply(503, {"error": "keeper"})
         leave({key: data[key] for key in WORDS if key in data})
+        if data.get("action") == "monitoring":
+            threading.Thread(target=LINKER.monitoring, args=(username, password), daemon=True).start()
         if data.get("action") == "options":
             LINKER.later([name for name in wanted if name not in chosen() and name in links.LINKS], username, password)
         return self.reply(202, {"ok": True})

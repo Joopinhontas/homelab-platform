@@ -122,6 +122,9 @@ function outcome(job) {
     el("button", { type: "button", class: "small", onclick: () => { read = job.id; try { localStorage.setItem("read", read); } catch { /* private window */ } draw(true); } }, t("J'ai compris", "Got it")));
 }
 
+const refused = () => kept.said && Date.now() / 1000 - kept.said.when < 120 && el("div", { class: "problem", role: "alert" }, el("b", {}, "Attention"), el("p", {}, both(kept.said.message)));
+const asleep = () => el("div", { class: "problem", role: "alert" }, el("b", {}, "Attention"), el("p", {}, t("Le service d'entretien ne répond pas. Il redémarre peut-être, attends une minute.", "The upkeep service does not answer. It may be restarting, wait a minute.")));
+
 function off() {
   return [
     el("p", { class: "lead" }, t("Tu as retiré le service qui fait ce travail. Tape ces commandes dans le dossier du projet, ou relance ./install.sh pour le remettre.",
@@ -312,8 +315,8 @@ function upkeep() {
   const known = Object.entries(kept.updates?.apps || {});
   return [
     el("h1", {}, title), el("p", { class: "lead" }, lead),
-    !kept.awake && el("div", { class: "problem", role: "alert" }, el("b", {}, "Attention"), el("p", {}, t("Le service d'entretien ne répond pas. Il redémarre peut-être, attends une minute.", "The upkeep service does not answer. It may be restarting, wait a minute."))),
-    kept.said && Date.now() / 1000 - kept.said.when < 120 && el("div", { class: "problem", role: "alert" }, el("b", {}, "Attention"), el("p", {}, both(kept.said.message))),
+    !kept.awake && asleep(),
+    refused(),
     outcome(job),
     kept.waiting ? el("div", { class: "notice" }, el("div", {}, el("p", {}, el("b", {}, t("La mise à jour attend que plus personne ne regarde.", "The update waits until nobody is watching."))),
       el("button", { type: "button", class: "small", onclick: () => request({ what: "cancel" }) }, t("Annuler", "Cancel"))))
@@ -357,6 +360,8 @@ const NOTES = {
   qbittorrent: "https://www.qbittorrent.org/news", recyclarr: "https://github.com/recyclarr/recyclarr/releases", unpackerr: "https://github.com/Unpackerr/unpackerr/releases",
   flaresolverr: "https://github.com/FlareSolverr/FlareSolverr/releases", gluetun: "https://github.com/qdm12/gluetun/releases", lire: "https://github.com/Joopinhontas/lire/releases",
   kavita: "https://github.com/Kareadita/Kavita/releases", audiobookshelf: "https://github.com/advplyr/audiobookshelf/releases", lidarr: "https://github.com/Lidarr/Lidarr/releases",
+  grafana: "https://github.com/grafana/grafana/releases", prometheus: "https://github.com/prometheus/prometheus/releases", loki: "https://github.com/grafana/loki/releases",
+  alloy: "https://github.com/grafana/alloy/releases", "node-exporter": "https://github.com/prometheus/node_exporter/releases", "docker-reader": "https://github.com/wollomatic/socket-proxy/releases",
   navidrome: "https://github.com/navidrome/navidrome/releases", portainer: "https://github.com/portainer/portainer/releases", dashboard: "https://hub.docker.com/_/python", keeper: "https://hub.docker.com/_/python",
 };
 

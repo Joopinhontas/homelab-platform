@@ -1,11 +1,11 @@
 apiVersion: 1
 
+# The same dashboards in two languages: ARR_LANG is fr or en.
 providers:
-  - name: default
-    orgId: 1
-    folder: ""
+  - name: media-stack
+    folder: Media stack
     type: file
-    disableDeletion: false
-    updateIntervalSeconds: 30
+    disableDeletion: true
+    allowUiUpdates: false
     options:
-      path: /etc/grafana/provisioning/dashboards
+      path: /etc/grafana/provisioning/dashboards/$ARR_LANG

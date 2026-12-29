@@ -1,0 +1,935 @@
+{
+ "uid": "arr-server",
+ "title": "Serveur et applications",
+ "tags": [
+  "media-stack"
+ ],
+ "schemaVersion": 41,
+ "version": 1,
+ "editable": false,
+ "timezone": "browser",
+ "refresh": "30s",
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "app",
+    "label": "Application",
+    "type": "query",
+    "datasource": {
+     "type": "loki",
+     "uid": "loki"
+    },
+    "query": {
+     "type": 1,
+     "label": "container",
+     "stream": "",
+     "refId": "apps"
+    },
+    "refresh": 2,
+    "sort": 1,
+    "includeAll": true,
+    "allValue": ".+",
+    "multi": false,
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    }
+   },
+   {
+    "name": "text",
+    "label": "Mot à chercher dans le journal",
+    "type": "textbox",
+    "query": "",
+    "current": {
+     "text": "",
+     "value": ""
+    }
+   }
+  ]
+ },
+ "annotations": {
+  "list": []
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "bargauge",
+   "title": "Disques remplis à",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 7,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "arr_disk_used_percent",
+     "legendFormat": "{{disk}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "color": {
+      "mode": "thresholds"
+     },
+     "noValue": "Pas encore de mesure",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#3987e5",
+        "value": null
+       },
+       {
+        "color": "#ec835a",
+        "value": 90
+       }
+      ]
+     },
+     "min": 0,
+     "max": 100,
+     "decimals": 0
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "system"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Système"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "media"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Médias"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "movies"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Films"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "shows"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Séries"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "downloads"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Téléchargements"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "valueMode": "text",
+    "showUnfilled": true,
+    "namePlacement": "left",
+    "minVizHeight": 18,
+    "maxVizHeight": 26,
+    "legend": {
+     "showLegend": false
+    }
+   },
+   "description": "Une alerte part à 90 %. Deux dossiers sur le même disque comptent une fois."
+  },
+  {
+   "id": 2,
+   "type": "bargauge",
+   "title": "Plein dans",
+   "gridPos": {
+    "x": 7,
+    "y": 0,
+    "w": 5,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "(arr_disk_free_bytes / (-1 * deriv(arr_disk_free_bytes[3d]) > 0) < 31536000) and count_over_time(arr_disk_free_bytes[3d]) > 2880",
+     "legendFormat": "{{disk}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#3987e5"
+     },
+     "noValue": "Pas de date en vue",
+     "decimals": 0,
+     "min": 0
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "system"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Système"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "media"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Médias"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "movies"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Films"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "shows"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Séries"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "downloads"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Téléchargements"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "valueMode": "text",
+    "showUnfilled": false,
+    "namePlacement": "left",
+    "minVizHeight": 18,
+    "maxVizHeight": 26,
+    "legend": {
+     "showLegend": false
+    }
+   },
+   "description": "D'après les trois derniers jours. Il faut un jour de mesures."
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Processeur",
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 4,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "arr_cpu_used_percent",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#3987e5"
+     },
+     "noValue": "Pas encore de mesure",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "none",
+    "graphMode": "none",
+    "textMode": "value"
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Mémoire",
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 4,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "arr_memory_used_percent",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#3987e5"
+     },
+     "noValue": "Pas encore de mesure",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "none",
+    "graphMode": "none",
+    "textMode": "value"
+   }
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Apps arrêtées",
+   "gridPos": {
+    "x": 20,
+    "y": 0,
+    "w": 4,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "count(arr_app_up == 0) or vector(0) and on() count(arr_app_up)",
+     "legendFormat": "",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#3987e5"
+     },
+     "noValue": "Il faut le service keeper",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "none",
+    "graphMode": "none",
+    "textMode": "value"
+   }
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Processeur",
+   "gridPos": {
+    "x": 0,
+    "y": 6,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "arr_cpu_used_percent",
+     "legendFormat": "Processeur"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#3987e5"
+     },
+     "noValue": "Pas encore de mesure",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "spanNulls": false
+     },
+     "min": 0,
+     "max": 100,
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "showLegend": false
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Mémoire",
+   "gridPos": {
+    "x": 12,
+    "y": 6,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "arr_memory_used_percent",
+     "legendFormat": "Mémoire"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#3987e5"
+     },
+     "noValue": "Pas encore de mesure",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "spanNulls": false,
+      "thresholdsStyle": {
+       "mode": "dashed"
+      }
+     },
+     "min": 0,
+     "max": 100,
+     "decimals": 0,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "transparent",
+        "value": null
+       },
+       {
+        "color": "#ec835a",
+        "value": 92
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "showLegend": false
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "description": "Une alerte part à 92 %, après dix minutes."
+  },
+  {
+   "id": 8,
+   "type": "bargauge",
+   "title": "Mémoire de chaque application",
+   "gridPos": {
+    "x": 0,
+    "y": 14,
+    "w": 12,
+    "h": 12
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sort_desc(arr_app_memory_bytes)",
+     "legendFormat": "{{app}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decbytes",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#3987e5"
+     },
+     "noValue": "Il faut le service keeper",
+     "min": 0,
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "valueMode": "text",
+    "showUnfilled": true,
+    "namePlacement": "left",
+    "minVizHeight": 18,
+    "maxVizHeight": 26,
+    "legend": {
+     "showLegend": false
+    }
+   }
+  },
+  {
+   "id": 9,
+   "type": "bargauge",
+   "title": "Processeur de chaque application, sur cinq minutes",
+   "gridPos": {
+    "x": 12,
+    "y": 14,
+    "w": 12,
+    "h": 12
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sort_desc(100 * rate(arr_app_cpu_seconds_total[5m]) / scalar(count(node_cpu_seconds_total{mode=\"idle\"})))",
+     "legendFormat": "{{app}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#3987e5"
+     },
+     "noValue": "Il faut le service keeper",
+     "min": 0,
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "valueMode": "text",
+    "showUnfilled": true,
+    "namePlacement": "left",
+    "minVizHeight": 18,
+    "maxVizHeight": 26,
+    "legend": {
+     "showLegend": false
+    }
+   },
+   "description": "100 % : tout le processeur de l'ordinateur."
+  },
+  {
+   "id": 10,
+   "type": "timeseries",
+   "title": "Place libre sur les disques",
+   "gridPos": {
+    "x": 0,
+    "y": 26,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "arr_disk_free_bytes",
+     "legendFormat": "{{disk}}"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decbytes",
+     "color": {
+      "mode": "palette-colorblind"
+     },
+     "noValue": "Pas encore de mesure",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "spanNulls": false
+     },
+     "min": 0
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "system"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Système"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "media"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Médias"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "movies"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Films"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "shows"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Séries"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "downloads"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Téléchargements"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "showLegend": true,
+     "placement": "bottom",
+     "displayMode": "list",
+     "calcs": [
+      "last"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "Températures",
+   "gridPos": {
+    "x": 12,
+    "y": 26,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "arr_temperature_celsius",
+     "legendFormat": "{{sensor}}"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "celsius",
+     "color": {
+      "mode": "palette-colorblind"
+     },
+     "noValue": "Cet ordinateur ne donne pas ses températures",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "showLegend": true,
+     "placement": "bottom",
+     "displayMode": "list",
+     "calcs": [
+      "last"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "description": "Une alerte part à 95 °C, après dix minutes."
+  },
+  {
+   "id": 12,
+   "type": "logs",
+   "title": "Journal : $app",
+   "description": "Choisis l'application en haut de la page.",
+   "gridPos": {
+    "x": 0,
+    "y": 34,
+    "w": 24,
+    "h": 14
+   },
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{container=~\"$app\"} |= \"$text\"",
+     "maxLines": 300
+    }
+   ],
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true,
+    "showLabels": false,
+    "dedupStrategy": "none",
+    "prettifyLogMessage": false
+   }
+  }
+ ]
+}
