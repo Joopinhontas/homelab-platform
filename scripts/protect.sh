@@ -384,6 +384,8 @@ remove_packages() {
     systemctl disable --quiet --now fail2ban.service 2>/dev/null
     return 0
   fi
+  # Ubuntu 22.04 removes it without stopping it: it would go on blocking addresses.
+  if has fail2ban <<<"$added"; then systemctl stop fail2ban.service 2>/dev/null; fi
   settings="$(LC_ALL=C comm -12 - "$KEPT/packages.settings" <<<"$added")"
   rest="$(LC_ALL=C comm -23 - "$KEPT/packages.settings" <<<"$added")"
   # shellcheck disable=SC2086
