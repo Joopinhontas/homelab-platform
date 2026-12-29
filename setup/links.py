@@ -184,7 +184,8 @@ def music(username, password, env, lend):
 # ---- Portainer ----
 
 def portainer(username, password, env, lend):
-    api = Api("http://portainer:9000/api")
+    # A token is enough. It refuses a session cookie that comes without a page.
+    api = Api("http://portainer:9000/api", cookies=False)
     api.wait("/system/status", "Portainer")
 
     def sign_in(word):

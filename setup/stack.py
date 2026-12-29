@@ -80,13 +80,10 @@ def parse_env(text):
 class Api:
     """Tiny JSON client. Keeps cookies, never logs what it sends."""
 
-    def __init__(self, base, headers=None):
+    def __init__(self, base, headers=None, cookies=True):
         self.base, self.headers = base.rstrip("/"), dict(headers or {})
-        jar = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}),
-            urllib.request.HTTPCookieProcessor(jar),
-        )
+        jar = [urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())] if cookies else []
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), *jar)
 
     def __call__(self, method, path, data=None, form=None, timeout=60):
         headers, body = dict(self.headers), None

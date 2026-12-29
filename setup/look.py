@@ -50,7 +50,7 @@ def jellyfin(on, username, password):
 
 def portainer(on, username, password):
     """Its dark mode for your account, and the logo of Joopin's Lab."""
-    api = Api("http://portainer:9000/api")
+    api = Api("http://portainer:9000/api", cookies=False)
     try:
         api.headers["Authorization"] = f"Bearer {api('POST', '/auth', {'Username': username, 'Password': password})['jwt']}"
     except ApiError:
@@ -58,7 +58,8 @@ def portainer(on, username, password):
     me = next(one["Id"] for one in api("GET", "/users") if one["Username"] == username)
     api("PUT", f"/users/{me}", {"theme": {"color": "dark" if on else "auto"}})
     logo = f"http://{os.environ.get('LAN_IP') or 'localhost'}:{os.environ.get('DASHBOARD_PORT', '8090')}/joopinslab.svg"
-    if on or api("GET", "/settings").get("LogoURL", "").endswith("/joopinslab.svg"):
+    now = api("GET", "/settings").get("LogoURL") or ""
+    if now.endswith("/joopinslab.svg") or on and not now:  # a logo of your own stays
         api("PUT", "/settings", {"LogoURL": logo if on else ""})
 
 
