@@ -2,7 +2,7 @@
 
 > Lire en : [English](platform.md) | **Français**
 
-La stack média se suffit à elle-même. Cette page parle du reste du dépôt : la façon dont je l'exploite en conditions réelles. Il faut être à l'aise avec Docker et un terminal.
+La stack média se suffit à elle-même. Cette page parle du reste du dépôt : les quatre cartes de « Aller plus loin » du tableau de bord, vues du terminal, et ce qu'il y a dessous. Il faut être à l'aise avec Docker et un terminal.
 
 **Un nom et un cadenas, avec Terraform.** `terraform/` déclare un seul conteneur, Traefik, via le provider Docker. Aucun compte cloud requis, mais les mêmes patterns HCL (resources, variables, state, plan et apply) que sur AWS ou GCP. Chaque application reçoit un nom, comme `https://jellyfin.mamaison.duckdns.org`, qui ne marche qu'à la maison : le certificat est prouvé par une ligne dans ton DNS, donc rien n'est ouvert sur la box. Traefik ne peut pas parler à Docker et n'a pas de page d'administration.
 
@@ -31,6 +31,8 @@ La clé n'est jamais dans Terraform : elle reste dans `state/secrets/dns`, un fi
 | Gandi | un jeton d'accès personnel, limité à ton domaine | gérer la configuration technique du domaine. Il a une date de fin : change-le avant |
 | OVHcloud | [trois clés](https://auth.eu.ovhcloud.com/api/createToken?GET=/domain/zone/*&POST=/domain/zone/*&DELETE=/domain/zone/*) | GET, POST et DELETE sur `/domain/zone/*`, validité Unlimited |
 
+Essayé jusqu'ici face à des fournisseurs simulés (leurs quatre API) et une autorité de certification de test, pas encore avec un vrai domaine.
+
 Si la clé n'a pas le droit d'écrire l'adresse, le tableau de bord te donne la ligne à ajouter à la main. Chez Cloudflare, Gandi et OVHcloud, une ligne `*` qui mène déjà ailleurs n'est jamais touchée. Si tu as ton propre `terraform/terraform.tfvars`, il attend sous le nom `before-https.tfvars` et revient avec `--no-https`. Les ports 443 et, s'il est libre, 80 sont utilisés.
 
 <details>
@@ -54,6 +56,8 @@ Les applications de ce projet se mettent à jour depuis le tableau de bord, ou a
 ./install.sh --monitoring      # demande ton mot de passe habituel : il ouvre aussi Grafana
 ./install.sh --no-monitoring   # garde les mesures, --delete les efface
 ```
+
+Si tu utilisais la surveillance de la version 1.0, retire d'abord ses conteneurs : `docker rm -f prometheus grafana loki promtail node-exporter cadvisor`. Ses mesures ne sont pas reprises.
 
 Seule Grafana publie un port (3000, ou 13000 s'il est pris). Rien n'est privilégié : keeper mesure les applications, et Alloy lit les journaux à travers un filtre qui ne laisse passer que la lecture. Compte environ 450 Mo de mémoire et 3,5 Go de disque, puis 2 Go au plus pour les mesures (30 jours, 7 jours pour les journaux).
 

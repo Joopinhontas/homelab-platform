@@ -104,6 +104,8 @@ Il est à l'adresse http://localhost:8090. **Accueil** te dit si tout marche et 
 
 **Apprendre** contient les guides (sources, télé et téléphone, sous-titres, comptes de la famille) et un aide-mémoire des adresses et des dossiers.
 
+**Aller plus loin** propose quatre options pour plus tard : un bilan, un serveur protégé, des courbes, et des noms avec le cadenas. [Voir plus bas](#aller-plus-loin).
+
 <sub>Ces pages montrent des données inventées.</sub>
 
 ## Le parcours d'une demande
@@ -322,6 +324,21 @@ Donne l'identifiant et le mot de passe de tes qBittorrent et Jellyfin existants.
 
 </details>
 
+## Aller plus loin
+
+Tout ce qui précède marche sans ça. Quand l'envie vient, la page **Aller plus loin** du tableau de bord propose quatre cartes. Chacune dit ce qu'elle change, quel est le risque, et comment revenir en arrière. **Fais-le pour moi** fait le travail, **Guide-moi** t'apprend à le faire.
+
+| Carte | Ce qu'elle apporte | Dans le terminal |
+|---|---|---|
+| **Bilan de sécurité** | Dit ce qui va et ce qui est à améliorer. Il ne change rien | `./install.sh --checkup` |
+| **Protéger le serveur** | SSH par clé seulement, un pare-feu qui garde les applications pour ta maison, les correctifs de sécurité chaque jour. Debian et Ubuntu | `./install.sh --protect` |
+| **Surveillance** | Des courbes, les journaux et des alertes, dans Grafana. Environ 450&nbsp;Mo de mémoire et 3,5&nbsp;Go de disque | `./install.sh --monitoring` |
+| **Nom de domaine et HTTPS** | Des adresses simples avec le cadenas, à la maison seulement. Rien ne s'ouvre sur ta box | `./install.sh --https` |
+
+**Protéger le serveur** ne se lance que du terminal, jamais depuis une page. La commande vérifie d'abord que ta clé marche. Si tu ne confirmes pas depuis une nouvelle connexion en 10 minutes, tout revient comme avant.
+
+Sous le capot, c'est Ansible, Prometheus, Grafana, Loki, Terraform et Traefik. Pour les lire, ou les lancer toi-même : [la plateforme complète](docs/platform.fr.md).
+
 ## Ce qui n'est pas testé
 
 L'installation est testée sous Linux, sur des processeurs de PC classiques (x86-64). Chaque changement du code installe toute la stack sur une machine neuve, relance l'installateur avec d'autres réponses, et contrôle chaque liaison. Ceci n'a pas été essayé :
@@ -334,15 +351,20 @@ L'installation est testée sous Linux, sur des processeurs de PC classiques (x86
 - les distributions Linux avec SELinux, comme Fedora
 - Safari et l'iPhone
 
+Et dans **Aller plus loin** :
+
+- **Nom de domaine et HTTPS** n'a été essayé que face à des fournisseurs simulés (DuckDNS, Cloudflare, Gandi, OVHcloud) et une autorité de certification de test. Pas encore de vrai domaine ni de vrai certificat.
+- **Protéger le serveur** a été essayé dans des machines virtuelles : Debian 12 et 13, Ubuntu 22.04 et 24.04. Pas sur un serveur loué, ni derrière une vraie box.
+
 Si tu en essaies un, [dis-moi comment ça s'est passé](https://github.com/Joopinhontas/homelab-platform/issues).
 
 ## Un mot sur la légalité
 
 Cette stack est un outil neutre, comme un navigateur. Tu es responsable de ce que tu télécharges et partages. Utilise des sources et des contenus que tu as le droit d'obtenir dans ton pays. Un VPN protège ta vie privée, il ne rend pas légal ce qui ne l'est pas.
 
-## Aller plus loin
+## Ce qui a changé
 
-Ce dépôt montre aussi comment j'exploite une plateforme self-hosted, avec Terraform, Ansible, monitoring et tests automatiques : voir [la plateforme complète](docs/platform.fr.md). Le [journal des versions](CHANGELOG.md) dit ce que chaque version apporte.
+Le [journal des versions](CHANGELOG.md) dit ce que chaque version apporte.
 
 ## Merci
 

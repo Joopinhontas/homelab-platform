@@ -2,7 +2,7 @@
 
 > Read this in: **English** | [Français](platform.fr.md)
 
-The media stack stands on its own. This page is about the rest of the repository: how I run it in real conditions. You need to be comfortable with Docker and a terminal.
+The media stack stands on its own. This page is about the rest of the repository: the four cards of "Go further" in the dashboard, seen from a terminal, and what is under them. You need to be comfortable with Docker and a terminal.
 
 **A name and a padlock, with Terraform.** `terraform/` declares one container, Traefik, through the Docker provider. No cloud account required, but the same HCL patterns (resources, variables, state, plan and apply) that carry over to AWS or GCP. Every app gets a name, such as `https://jellyfin.myhome.duckdns.org`, that only works at home: the certificate is proven by a line in your DNS, so nothing is opened on the router. Traefik cannot talk to Docker and has no admin page.
 
@@ -31,6 +31,8 @@ The key is never in Terraform: it stays in `state/secrets/dns`, one file per key
 | Gandi | a Personal Access Token, limited to your domain | manage the technical configurations of the domain. It has an end date: change it before |
 | OVHcloud | [three keys](https://auth.eu.ovhcloud.com/api/createToken?GET=/domain/zone/*&POST=/domain/zone/*&DELETE=/domain/zone/*) | GET, POST and DELETE on `/domain/zone/*`, validity Unlimited |
 
+Tested so far against simulated providers (their four APIs) and a test certificate authority, not yet with a real domain.
+
 If the key may not write the address, the dashboard gives you the line to add by hand. At Cloudflare, Gandi and OVHcloud, a `*` line that already leads elsewhere is never touched. If you have your own `terraform/terraform.tfvars`, it waits under the name `before-https.tfvars` and comes back with `--no-https`. Ports 443 and, if it is free, 80 are used.
 
 <details>
@@ -54,6 +56,8 @@ The apps of this project are updated from the dashboard, or with `./install.sh -
 ./install.sh --monitoring      # asks for your usual password: it opens Grafana too
 ./install.sh --no-monitoring   # keeps the measurements, --delete removes them
 ```
+
+If you ran the monitoring of version 1.0, remove its containers first: `docker rm -f prometheus grafana loki promtail node-exporter cadvisor`. Its measurements are not taken over.
 
 Grafana is the only one with a published port (3000, or 13000 when it is taken). Nothing is privileged: the keeper measures the apps, and Alloy reads the logs through a filter that only lets reading through. It takes about 450 MB of memory and 3.5 GB of disk, then 2 GB at most for the measurements (30 days, 7 days for the logs).
 

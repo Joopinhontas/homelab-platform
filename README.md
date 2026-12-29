@@ -104,6 +104,8 @@ It lives at http://localhost:8090. **Home** tells you if everything works and ta
 
 **Learn** holds the guides (sources, TV and phone, subtitles, family accounts) and a cheat sheet of addresses and folders.
 
+**Go further** has four options for later: a checkup, a protected server, charts, and names with a padlock. [See below](#go-further).
+
 <sub>These pages show made-up data.</sub>
 
 ## How a request travels
@@ -322,6 +324,21 @@ Give the username and password of your existing qBittorrent and Jellyfin.
 
 </details>
 
+## Go further
+
+Everything above works without this. When you feel like it, the **Go further** page of the dashboard has four cards. Each one says what it changes, what the risk is, and how to go back. **Do it for me** does the work, **Guide me** teaches you to do it.
+
+| Card | What it brings | In the terminal |
+|---|---|---|
+| **Security checkup** | Says what is fine and what to improve. It changes nothing | `./install.sh --checkup` |
+| **Protect the server** | SSH with a key only, a firewall that keeps the apps for your home, security fixes every day. Debian and Ubuntu | `./install.sh --protect` |
+| **Monitoring** | Charts, logs and alerts, in Grafana. About 450&nbsp;MB of memory and 3.5&nbsp;GB of disk | `./install.sh --monitoring` |
+| **Domain name and HTTPS** | Simple addresses with the padlock, at home only. Nothing is opened on your router | `./install.sh --https` |
+
+**Protect the server** only starts from the terminal, never from a page. It first checks that your key works. If you do not confirm from a new connection within 10 minutes, everything goes back to before.
+
+Under the hood, these are Ansible, Prometheus, Grafana, Loki, Terraform and Traefik. To read them, or to run them yourself: [the full platform](docs/platform.md).
+
 ## What is not tested
 
 The installation is tested on Linux, on ordinary PC processors (x86-64). Each change to the code installs the whole stack on a fresh machine, runs the installer again with other answers, and checks every connection. These have not been tried:
@@ -334,15 +351,20 @@ The installation is tested on Linux, on ordinary PC processors (x86-64). Each ch
 - Linux distributions with SELinux, such as Fedora
 - Safari and the iPhone
 
+And in **Go further**:
+
+- **Domain name and HTTPS** was only tested against simulated providers (DuckDNS, Cloudflare, Gandi, OVHcloud) and a test certificate authority. No real domain and no real certificate yet.
+- **Protect the server** was tested in virtual machines: Debian 12 and 13, Ubuntu 22.04 and 24.04. Not on a rented server, nor behind a real router.
+
 If you try one of them, [tell me how it went](https://github.com/Joopinhontas/homelab-platform/issues).
 
 ## A word on legality
 
 This stack is a neutral tool, like a web browser. You are responsible for what you download and share. Use sources and content you are allowed to access in your country. A VPN protects your privacy, it does not make legal what is not.
 
-## Further
+## What changed
 
-This repository also shows how I run a self-hosted platform, with Terraform, Ansible, monitoring and automated tests: see [the full platform](docs/platform.md). The [changelog](CHANGELOG.md) says what each version brings.
+The [changelog](CHANGELOG.md) says what each version brings.
 
 ## Thanks
 
