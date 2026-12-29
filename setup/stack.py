@@ -80,13 +80,10 @@ def parse_env(text):
 class Api:
     """Tiny JSON client. Keeps cookies, never logs what it sends."""
 
-    def __init__(self, base, headers=None):
+    def __init__(self, base, headers=None, cookies=True):
         self.base, self.headers = base.rstrip("/"), dict(headers or {})
-        jar = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}),
-            urllib.request.HTTPCookieProcessor(jar),
-        )
+        jar = [urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())] if cookies else []
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), *jar)
 
     def __call__(self, method, path, data=None, form=None, timeout=60):
         headers, body = dict(self.headers), None
@@ -561,6 +558,14 @@ class Stack:
         )
         return session["User"]
 
+    def name_jellyfin(self):
+        """Without a name, Jellyfin shows the id of its container, on the TV too,
+        and that changes at each update. A name that you chose is never touched."""
+        settings = self.jellyfin("GET", "/System/Configuration")
+        if re.fullmatch(r"\s*|[0-9a-f]{12}", settings.get("ServerName") or ""):
+            settings["ServerName"] = "Médiathèque" if self.lang == "fr" else "Media library"
+            self.jellyfin("POST", "/System/Configuration", settings)
+
     def setup_jellyfin(self):
         api = self.jellyfin
         deadline = time.monotonic() + 240
@@ -600,6 +605,7 @@ class Stack:
             )
             api("POST", "/Startup/Complete")
         user = self._jellyfin_login()
+        self.name_jellyfin()
         names = ("Films", "Séries") if self.lang == "fr" else ("Movies", "Shows")
         used = set()
         for folder in api("GET", "/Library/VirtualFolders"):

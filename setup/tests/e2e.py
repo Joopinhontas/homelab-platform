@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -137,6 +138,8 @@ jellyfin = Api("http://jellyfin:8096", {"Authorization": 'MediaBrowser Client="e
 session = jellyfin("POST", "/Users/AuthenticateByName", {"Username": user, "Pw": password})
 jellyfin.headers["Authorization"] += f', Token="{session["AccessToken"]}"'
 folders = {f["CollectionType"]: f["Locations"] for f in jellyfin("GET", "/Library/VirtualFolders")}
+server = jellyfin("GET", "/System/Info/Public")["ServerName"]
+check("Jellyfin: a real name", server and not re.fullmatch(r"[0-9a-f]{12}", server), server)
 check("Jellyfin: libraries", folders == {"movies": [movies], "tvshows": [shows]}, folders)
 
 seerr = Api("http://seerr:5055/api/v1")

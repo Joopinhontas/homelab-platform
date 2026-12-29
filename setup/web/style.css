@@ -426,4 +426,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.7); }
 .shot small { color: var(--soft); }
 .larger { width: min(76rem, calc(100vw - 1rem)); padding: 0.8rem; }
 .larger img { max-height: calc(100dvh - 7rem); object-fit: contain; }
+.larger .wide { overflow-x: auto; }
+@media (max-width: 45rem) { .larger img { width: auto; max-width: none; height: min(22rem, calc(100dvh - 9rem)); } }
 .larger .actions { margin-top: 0.8rem; }

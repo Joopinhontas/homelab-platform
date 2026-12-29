@@ -65,8 +65,9 @@ def folder_list(layout):
 PASSWORD = {"fr": "le mot de passe choisi à l'étape Compte", "en": "the password chosen on the Account step"}
 
 
-def action(fr, en, command="", app="", path="", values=()):
-    return {"fr": fr, "en": en, "command": command, "app": app, "path": path,
+def action(fr, en, command="", app="", path="", values=(), shot=""):
+    """`shot` is the name of a picture in web/shots.js."""
+    return {"fr": fr, "en": en, "command": command, "app": app, "path": path, "shot": shot,
             "values": [value(*item) for item in values]}
 
 
@@ -106,18 +107,18 @@ def lessons(stack, layout, root, docker="docker"):
             action(f"Paramètres, Gestion des médias : coche « {rename['fr']} », puis enregistre en haut.",
                    f"Settings, Media Management: tick \"{rename['en']}\", then save at the top.", app=app, path=page),
             action("Même page, en bas : « Ajouter un dossier racine ».", "Same page, at the bottom: \"Add Root Folder\".",
-                   values=[(both("Chemin", "Path"), root_folder)]),
+                   values=[(both("Chemin", "Path"), root_folder)], shot="radarr-root" if app == "radarr" else ""),
             action(f"Paramètres, {clients} : bouton +, puis qBittorrent.", "Settings, Download Clients: + button, then qBittorrent.",
                    app=app, path="/settings/downloadclients",
                    values=[(host_field, "qbittorrent"), ("Port", port), (name_field, user), (password_field, PASSWORD),
-                           (both("Catégorie", "Category"), app)]),
+                           (both("Catégorie", "Category"), app)], shot="radarr-client" if app == "radarr" else ""),
         ]
 
     def linked(name, app, number):
         return action(f"Paramètres, Applications : bouton +, puis {name}.", f"Settings, Apps: + button, then {name}.",
                       app="prowlarr", path="/settings/applications",
                       values=[("Prowlarr Server", "http://prowlarr:9696"), (f"{name} Server", f"http://{app}:{number}"),
-                              ("API Key", keys[app], True)])
+                              ("API Key", keys[app], True)], shot="prowlarr-apps" if app == "radarr" else "")
 
     def announce(name, app):
         return action(f"{name}, Paramètres, Connecter : bouton +, puis « Emby / Jellyfin ».",
@@ -188,7 +189,7 @@ def lessons(stack, layout, root, docker="docker"):
             [action("Ouvre qBittorrent et connecte-toi.", "Open qBittorrent and sign in.", app="qbittorrent",
                     values=[(name_field, user), (password_field, PASSWORD)]),
              action("À gauche, sous « Catégories » : clic droit sur « Tous », puis « Ajouter une catégorie... ».", "On the left, under \"Categories\": right-click \"All\", then \"Add category...\".",
-                    values=[(both("Catégorie", "Category"), "radarr"), (both("Chemin de sauvegarde", "Save path"), torrents["radarr"])]),
+                    values=[(both("Catégorie", "Category"), "radarr"), (both("Chemin de sauvegarde", "Save path"), torrents["radarr"])], shot="qbit-category"),
              action("Recommence pour les séries.", "Do it again for the shows.",
                     values=[(both("Catégorie", "Category"), "sonarr"), (both("Chemin de sauvegarde", "Save path"), torrents["sonarr"])])]),
         "radarr": (texts(
@@ -238,7 +239,7 @@ def lessons(stack, layout, root, docker="docker"):
                  "Each page has its \"Save\" button at the top. When it checks, the assistant adds subtitle sources that need no account."),
             "https://wiki.bazarr.media/"),
             [action("Settings, Languages, Profiles : choisis ta langue, puis « Create profile » et « Apply changes ».", "Settings, Languages, Profiles: pick your language, then \"Create profile\" and \"Apply changes\".",
-                    app="bazarr", path="/settings/languages/profiles", values=[("Languages Filter", "French" if french else "English"), ("Profile name", profile)]),
+                    app="bazarr", path="/settings/languages/profiles", values=[("Languages Filter", "French" if french else "English"), ("Profile name", profile)], shot="bazarr-profile"),
              action("Tout en bas, sous « Default Language Profiles » : active « Series » et « Movies » avec ce profil. Clique sur « Save ».",
                     "At the very bottom, under \"Default Language Profiles\": turn on \"Series\" and \"Movies\" with this profile. Click \"Save\"."),
              action("Settings, Library, Radarr : active-le.", "Settings, Library, Radarr: turn it on.", app="bazarr", path="/settings/library/radarr",
@@ -260,7 +261,7 @@ def lessons(stack, layout, root, docker="docker"):
              action("En chemin, ajoute deux médiathèques : une de films, une de séries.", "On the way, add two media libraries: one of movies, one of shows.",
                     values=[(movies, stack.movies), (shows, stack.shows)]),
              action("Tableau de bord, Clés API : bouton « Nouvelle clé API ».", "Dashboard, API Keys: \"New API Key\" button.", app="jellyfin", path="/web/#/dashboard/keys",
-                    values=[(both("Nom de l'application", "App name"), "arr-stack")]),
+                    values=[(both("Nom de l'application", "App name"), "arr-stack")], shot="jellyfin-key"),
              announce("Radarr", "radarr"), announce("Sonarr", "sonarr")]),
         "seerr": (texts(
             both("Branche Seerr", "Connect Seerr"),

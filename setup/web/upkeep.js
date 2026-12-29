@@ -381,8 +381,8 @@ function tool(one) {
 function dress() {
   const on = kept.look === true;
   return fold("look", t("Habillage Joopin's Lab", "Joopin's Lab look"),
-    el("div", { class: "line" }, el("p", {}, t("Fond noir et boutons orange dans Jellyfin, comme ici. Portainer passe en mode sombre. Tes propres réglages de style sont gardés.",
-      "Black background and orange buttons in Jellyfin, like here. Portainer goes dark. Your own style settings are kept.")),
+    el("div", { class: "line" }, el("p", {}, t("Jellyfin prend un fond graphite, des titres plus grands et la chouette. Portainer passe en mode sombre, avec la chouette. Ton propre style et ton logo sont gardés. Ce style charge un fichier depuis Internet (jsDelivr) et des polices de Google.",
+      "Jellyfin gets a graphite background, larger titles and the owl. Portainer goes dark, with the owl. Your own style and your logo are kept. This style loads a file from the Internet (jsDelivr) and fonts from Google.")),
       kept.look === null ? el("p", { class: "hint" }, t("Jellyfin ne répond pas.", "Jellyfin does not answer."))
         : el("button", { type: "button", class: "small", onclick: () => confirm({
           title: on ? t("Retirer l'habillage ?", "Remove the look?") : t("Mettre l'habillage ?", "Apply the look?"), password: true, go: on ? t("Retirer", "Remove") : t("Appliquer", "Apply"),

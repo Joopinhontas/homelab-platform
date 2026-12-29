@@ -77,9 +77,11 @@ function picture(id) {
   const image = (more) => el("img", { src: file, width, height, alt: t(alt, alt), ...more });
   const larger = () => {
     const box = el("dialog", { class: "larger", "aria-label": alt, onclose: () => box.remove(), onclick: (event) => event.target === box && box.close() },
-      image({ alt: "" }), el("div", { class: "actions" }, el("button", { class: "go", type: "button", onclick: () => box.close() }, t("Fermer", "Close"))));
+      el("div", { class: "wide", tabindex: "0", role: "group", "aria-label": alt }, image({ alt: "" })), el("div", { class: "actions" }, el("button", { class: "go", type: "button", onclick: () => box.close() }, t("Fermer", "Close"))));
     document.body.append(box);
     box.showModal();
+    const wide = box.firstChild; // on a phone, it scrolls sideways: start in the middle
+    wide.scrollLeft = (wide.scrollWidth - wide.clientWidth) / 2;
   };
   return el("figure", { class: "shot" },
     el("button", { type: "button", "aria-label": `${t("Agrandir :", "Enlarge:")} ${alt}`, onclick: larger }, image()),

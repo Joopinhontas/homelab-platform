@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -507,13 +508,22 @@ class Tools(Folder):
         data.close()
 
     def test_the_look_keeps_your_style(self):
-        mine = ".mine { color: red; }"
-        dressed = look.dressed(mine, True)
-        self.assertTrue(dressed.startswith(mine))
-        self.assertEqual(look.dressed(dressed, True).count(look.BEGIN), 1)
-        self.assertEqual(look.dressed(dressed, False), mine)
-        self.assertEqual(look.dressed(look.dressed("", True), False), "")
-        self.assertNotRegex(dressed, r"@import|url\(|https?:")
+        for mine in ("", ".mine { color: red; }", "\n@import url('x.css');\n.mine { color: red; }\n\n"):
+            dressed = look.dressed(mine, True)
+            self.assertIn(mine, dressed)
+            self.assertEqual(look.dressed(dressed, True), dressed, "applied twice, there once")
+            self.assertEqual(look.dressed(dressed, False), mine)
+
+    def test_the_look_starts_with_its_import(self):
+        # After any other rule, a browser ignores an @import.
+        dressed = look.dressed(".mine { color: red; }", True)
+        bare = re.sub(r"/\*.*?\*/", "", dressed, flags=re.S)
+        self.assertRegex(bare, r"^\s*@import url\(\"https://cdn\.jsdelivr\.net/gh/lscambo13/ElegantFin@[0-9a-f]{40}/")
+        self.assertEqual(bare.count("@import"), 1)
+        self.assertLess(dressed.index("@import"), dressed.index(".mine"))
+        self.assertLess(dressed.index(".mine"), dressed.index("--accentColor"))
+        # Nothing else from outside: the owl is inside the file.
+        self.assertEqual(re.findall(r"url\(\"(\w+):", bare), ["https", "data"])
 
 
 if __name__ == "__main__":

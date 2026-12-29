@@ -211,6 +211,35 @@ class Doors(Client, unittest.TestCase):
         self.assertEqual(self.ask("POST", "/api/install", cli, json.dumps({**GOOD, "username": "x"}))[0].status, 422)
 
 
+class JellyfinName(unittest.TestCase):
+    def named(self, name, lang):
+        """The name after the installation, and how many times it was written."""
+        server, written = {"ServerName": name, "Other": 1}, []
+
+        def api(method, path, data=None):
+            self.assertEqual(path, "/System/Configuration")
+            if method == "POST":
+                written.append(data)
+                server.update(data)
+            return dict(server)
+
+        one = object.__new__(stack.Stack)
+        one.jellyfin, one.lang = api, lang
+        one.name_jellyfin()
+        self.assertEqual(server["Other"], 1, "the other settings stay")
+        return server["ServerName"], len(written)
+
+    def test_no_name_or_the_id_of_the_container(self):
+        for name in ("", None, " ", "a84b5be29488"):
+            self.assertEqual(self.named(name, "fr"), ("Médiathèque", 1))
+            self.assertEqual(self.named(name, "en"), ("Media library", 1))
+
+    def test_a_chosen_name_stays(self):
+        for name in ("Chez Alex", "a84b5be2948", "A84B5BE29488", "a84b5be29488 2", "Médiathèque", "Media library"):
+            for lang in ("fr", "en"):
+                self.assertEqual(self.named(name, lang), (name, 0))
+
+
 class FakeDoor(dashboard.Door):
     """Answers instead of Jellyfin."""
 
@@ -291,6 +320,25 @@ class Guides(unittest.TestCase):
         self.assertEqual(len(known), 16)
         self.assertLessEqual(set(re.findall(r"\]\(#([a-z]+)\)", text)), known)
         self.assertLessEqual(set(re.findall(r"(?<!\$)\{([a-z]+)\}", text)), set(dashboard.APPS))
+
+    def test_pictures(self):
+        def text(name):
+            with open(os.path.join(pages.WEB, name), encoding="utf-8") as handle:
+                return handle.read()
+        shots = json.loads(text("shots.js").split("const SHOTS = ", 1)[1].rstrip().rstrip(";"))
+        with open(os.path.join(pages.WEB, "..", "guide.py"), encoding="utf-8") as handle:
+            lessons = set(re.findall(r'shot="([a-z-]+)"', handle.read()))
+        used = set(re.findall(r'shot: "([a-z-]+)"', text("guides.js"))) | lessons
+        self.assertEqual(used, set(shots), "every picture is used, every name exists")
+        files = set()
+        for one in shots.values():
+            self.assertRegex(one["app"], r"^[A-Za-z]+ \d")
+            for lang in ("fr", "en"):
+                self.assertTrue(one[lang]["alt"] and one[lang]["legend"] and one[lang]["width"] and one[lang]["height"])
+                files.add(one[lang]["file"])
+        there = {name for name in os.listdir(pages.WEB) if name.endswith(".webp")}
+        self.assertEqual(files, there)
+        self.assertLess(sum(os.path.getsize(os.path.join(pages.WEB, name)) for name in there), 4_000_000)
 
 
 if __name__ == "__main__":

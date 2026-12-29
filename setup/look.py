@@ -1,7 +1,8 @@
-"""The colors of Joopin's Lab in Jellyfin and Portainer: optional, reversible.
+"""The look of Joopin's Lab in Jellyfin and Portainer: optional, reversible.
 
 Only settings that both apps offer for this. Your own style in Jellyfin is
-kept: ours is a block between two marks, added or taken away.
+kept: ours stands between marks, added or taken away. It is in two pieces,
+because an @import only counts at the very top, and our rules come last.
 """
 
 import os
@@ -19,11 +20,12 @@ def without(css):
 
 
 def dressed(css, on):
-    """Your style, with ours after it or not."""
+    """Your style, with ours around it or not."""
     if not on:
         return without(css)
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "jellyfin.css"), encoding="utf-8") as handle:
-        return f"{without(css)}\n{BEGIN}\n{handle.read()}{END}\n"
+        first, rules = re.fullmatch(r"(.*?@import url[^\n]*\n)(.*)", handle.read(), re.S).groups()
+    return f"{BEGIN}\n{first}{END}\n{without(css)}\n{BEGIN}\n{rules}{END}\n"
 
 
 def is_on():
@@ -50,7 +52,7 @@ def jellyfin(on, username, password):
 
 def portainer(on, username, password):
     """Its dark mode for your account, and the logo of Joopin's Lab."""
-    api = Api("http://portainer:9000/api")
+    api = Api("http://portainer:9000/api", cookies=False)
     try:
         api.headers["Authorization"] = f"Bearer {api('POST', '/auth', {'Username': username, 'Password': password})['jwt']}"
     except ApiError:
@@ -58,7 +60,8 @@ def portainer(on, username, password):
     me = next(one["Id"] for one in api("GET", "/users") if one["Username"] == username)
     api("PUT", f"/users/{me}", {"theme": {"color": "dark" if on else "auto"}})
     logo = f"http://{os.environ.get('LAN_IP') or 'localhost'}:{os.environ.get('DASHBOARD_PORT', '8090')}/joopinslab.svg"
-    if on or api("GET", "/settings").get("LogoURL", "").endswith("/joopinslab.svg"):
+    now = api("GET", "/settings").get("LogoURL") or ""
+    if now.endswith("/joopinslab.svg") or on and not now:  # a logo of your own stays
         api("PUT", "/settings", {"LogoURL": logo if on else ""})
 
 
