@@ -424,7 +424,7 @@ function lesson(card) {
     el("h1", {}, now[lang].title),
     el("p", { class: "lead" }, tell(now[lang].why)),
     el("ol", { class: "todo" }, now[lang].todo.map((item) => el("li", {}, [item].flat().map((part) => (part.startsWith("$ ") ? command(filled(part.slice(2))) : el("p", {}, rich(part))))))),
-    passed && kept.on && !busy && el("p", { class: "passed" }, mark("done"), now.id === "read" ? t("Lu", "Read") : t("Fait et vérifié", "Done and checked")),
+    passed && kept.on && !busy && el("p", { class: "passed" }, mark("done"), now.id === "read" ? t("Lu", "Read") : card === "protect" && now.id === "key" ? t("Noté", "Noted") : t("Fait et vérifié", "Done and checked")),
     passed && !busy && seen && el("p", { class: "hint" }, both(seen)),
     !busy && problems.length > 0 && el("div", { class: "problem", role: "alert" }, el("b", {}, t("Pas encore", "Not yet")), problems.map((one) => el("p", {}, both(one)))),
     el("div", { class: "actions" },
