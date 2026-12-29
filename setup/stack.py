@@ -558,6 +558,14 @@ class Stack:
         )
         return session["User"]
 
+    def name_jellyfin(self):
+        """Without a name, Jellyfin shows the id of its container, on the TV too,
+        and that changes at each update. A name that you chose is never touched."""
+        settings = self.jellyfin("GET", "/System/Configuration")
+        if re.fullmatch(r"\s*|[0-9a-f]{12}", settings.get("ServerName") or ""):
+            settings["ServerName"] = "Médiathèque" if self.lang == "fr" else "Media library"
+            self.jellyfin("POST", "/System/Configuration", settings)
+
     def setup_jellyfin(self):
         api = self.jellyfin
         deadline = time.monotonic() + 240
@@ -597,6 +605,7 @@ class Stack:
             )
             api("POST", "/Startup/Complete")
         user = self._jellyfin_login()
+        self.name_jellyfin()
         names = ("Films", "Séries") if self.lang == "fr" else ("Movies", "Shows")
         used = set()
         for folder in api("GET", "/Library/VirtualFolders"):
