@@ -182,6 +182,10 @@ dialog .actions { flex-direction: row-reverse; justify-content: flex-start; }
 .timer { margin-top: 0.4rem; }
 .timer span { font-size: 2.6rem; font-weight: 820; font-stretch: 120%; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .addresses li, .alerts li { min-height: 3.2rem; }
+.addresses, .alerts, .passed + .points { margin-top: 0.9rem; }
+.reading main > .lead + .command { max-width: 40rem; margin-top: 1.4rem; }
+.command + .hint { margin-top: 0.7rem; }
+.outcome > h2 + p { margin-top: 0.5rem; }
 .reading form { max-width: 40rem; }
 .reading legend { margin-bottom: 0.6rem; }
 .reading .note { max-width: 40rem; margin-top: 1.2rem; padding: 0.8rem 1rem; border: 1.5px solid var(--edge); border-radius: var(--round); }
@@ -201,7 +205,9 @@ dialog .actions { flex-direction: row-reverse; justify-content: flex-start; }
   .doors > * { flex: 1 1 100%; }
   .places li, .places.two li { grid-template-columns: 1fr; }
   .places div:last-child { grid-column-end: auto; }
-  .cards, .facts { grid-template-columns: 1fr; }
+  .cards, .facts, .addresses li { grid-template-columns: 1fr; }
+  .addresses b { text-align: left; }
+  .addresses a, .addresses b { justify-self: start; }
   .facts dd { padding-top: 0; border-top: 0; }
   .facts dt { padding-bottom: 0.2rem; }
   .views { gap: 0; }

@@ -224,7 +224,7 @@ function monitoring() {
   const keep = el("input", { type: "checkbox", id: "keep-data", checked: true });
   return [
     title, el("p", { class: "lead" }, t("Tes courbes sont prêtes, avec ton identifiant habituel.", "Your charts are ready, with your usual login.")), outcome(kept.job),
-    el("div", { class: "actions" }, outside(address("grafana"), t("Ouvrir Grafana", "Open Grafana"))),
+    el("div", { class: "actions" }, el("a", { class: "go", href: address("grafana"), target: "_blank", rel: "noopener" }, t("Ouvrir Grafana", "Open Grafana"))),
     el("section", { class: "part" }, el("h2", {}, t("Tu y vois", "What you see there")),
       el("ul", { class: "plainlist" }, now.panels.map((one) => el("li", {}, both(one))))),
     el("section", { class: "part" }, el("h2", {}, t("Alertes", "Alerts")),
@@ -260,7 +260,7 @@ const places = (base) => [["dashboard", t("accueil", "home")], ...["jellyfin", "
 
 function domainForm() {
   const provider = PROVIDERS[draft.provider];
-  const preview = el("ul", { class: "found" });
+  const preview = el("ul", { class: "found addresses" });
   const show = () => preview.replaceChildren(...places(domain()).slice(0, 3).map(([id, name]) => el("li", {}, el("span", {}, id === "dashboard" ? t("Tableau de bord", "Dashboard") : nameOf(id)), el("b", {}, `https://${name}`))));
   show();
   const input = (id, label, value, oninput, extra = {}) => el("div", { class: "field" }, el("label", { class: "name", for: id }, label), el("input", { type: "text", id, value, autocapitalize: "none", autocomplete: "off", spellcheck: "false", oninput, ...extra }));
@@ -286,8 +286,8 @@ function domainForm() {
     },
   },
   el("fieldset", { class: "choices" }, el("legend", { class: "name" }, t("Ton nom de domaine", "Your domain name")),
-    pick("duckdns", t("Je n'en ai pas, j'en veux un gratuit", "I have none, I want a free one"), "DuckDNS"),
-    ["cloudflare", "gandi", "ovh"].map((id) => pick(id, t(`J'en ai un chez ${PROVIDERS[id].name}`, `I have one at ${PROVIDERS[id].name}`), t("Le nom reste chez eux", "The name stays with them")))),
+    pick("duckdns", t("Je n'en ai pas, j'en veux un gratuit", "I have none, I want a free one"), t("Chez DuckDNS, un jeton à copier", "At DuckDNS, one token to copy")),
+    ["cloudflare", "gandi", "ovh"].map((id) => pick(id, t(`J'en ai un chez ${PROVIDERS[id].name}`, `I have one at ${PROVIDERS[id].name}`), PROVIDERS[id].fields.length > 1 ? t(`${PROVIDERS[id].fields.length} clés à copier`, `${PROVIDERS[id].fields.length} keys to copy`) : t("Un jeton à copier", "One token to copy")))),
   el("p", { class: "hint after" }, provider.how(), " ", outside(provider.page, t(`Ouvrir ${provider.name}`, `Open ${provider.name}`))),
   input("domain", provider.end ? t("Le nom choisi", "The name you chose") : t("Ton domaine", "Your domain"), draft.name, (event) => { draft.name = event.target.value; show(); }, { placeholder: t(provider.end ? "mamaison" : "mamaison.fr", provider.end ? "myhome" : "myhome.com") }),
   provider.fields.map(([key, label]) => input(`dns-${key}`, label, draft.secrets[key] || "", (event) => { draft.secrets[key] = event.target.value; }, { type: "password" })),
