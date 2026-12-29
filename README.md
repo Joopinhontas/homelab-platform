@@ -172,6 +172,8 @@ They are off by default. Add them on the summary page of the automatic installat
 
 Accounts, libraries and connections are made for you. Removing a tool keeps its settings and your files. Deleting its settings is a separate action.
 
+At the bottom of the **Tools** page, **Joopin's Lab look** gives Jellyfin a cinema style and Portainer its dark mode. It is off at first, and one button removes it. The Jellyfin one loads a file and fonts from the internet.
+
 ## VPN
 
 Without a VPN, everyone who shares the same file can see your internet address. The installer can send the downloads, and only them, through [Proton VPN](https://protonvpn.com). A paid plan is needed. If the VPN drops, qBittorrent has no network left, so nothing goes out unprotected.

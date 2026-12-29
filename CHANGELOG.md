@@ -14,6 +14,7 @@ The first release: a media library that a beginner can install with one command.
 - **Upkeep in one click**: backup of the settings, disk space, stuck downloads, very large movies, cleaning. A task that deletes always shows its list first.
 - **Updates from the dashboard**, for the apps and for this project. Your settings are saved first, and the previous version comes back if something breaks.
 - **Optional tools**, connected for you: Lire and Kavita (manga, comics, books), Audiobookshelf (audiobooks, podcasts), Lidarr and Navidrome (music), Portainer (containers).
+- **An optional look** for Jellyfin and Portainer, built on ElegantFin, that one button puts on or takes off.
 - **Two quality profiles**, 1080p and 4K, with a size limit so that one movie cannot fill your disk.
 - **Your own folders**: keep the movies you already have, wherever they are.
 

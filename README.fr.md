@@ -172,6 +172,8 @@ Ils sont désactivés au départ. Ajoute-les sur le récapitulatif de l'installa
 
 Les comptes, les bibliothèques et les liaisons sont créés pour toi. Retirer un outil garde ses réglages et tes fichiers. Effacer ses réglages est un geste séparé.
 
+En bas de la page **Outils**, **Habillage Joopin's Lab** donne un style cinéma à Jellyfin et le mode sombre à Portainer. Il est désactivé au départ, et un bouton le retire. Celui de Jellyfin charge un fichier et des polices depuis Internet.
+
 ## VPN
 
 Sans VPN, tous ceux qui partagent le même fichier peuvent voir ton adresse Internet. L'installateur peut faire passer les téléchargements, et eux seuls, par [Proton VPN](https://protonvpn.com). Il faut un abonnement payant. Si le VPN se coupe, qBittorrent n'a plus de réseau : rien ne sort sans protection.
