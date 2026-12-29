@@ -2,6 +2,13 @@
 
 What each version changes for you. Ce que chaque version change pour toi.
 
+## 1.0.1
+
+### Better
+
+- **Downloads are more patient.** When the servers that hold the apps refuse for a minute or two, the installation and the updates wait and try again instead of stopping.
+- **Every optional tool is now tested automatically** before each release: installed, connected, then checked, login included.
+
 ## 1.0.0
 
 The first release: a media library that a beginner can install with one command.

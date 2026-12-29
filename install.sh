@@ -430,11 +430,12 @@ do_state() { # every app of the stack, and whether it runs
   $DOCKER network connect "$NETWORK" "$ASSISTANT" 2>/dev/null || true
 }
 
-# Registries sometimes refuse a download for a few seconds: try again, slower and
-# slower. An app that is already on this computer is enough to carry on.
+# Registries sometimes refuse a download for a minute or two: try again, slower
+# and slower. What is already downloaded is kept. An app that is already on this
+# computer is enough to carry on.
 pull_one() {
   local pause
-  for pause in 3 6 12 24 0; do
+  for pause in 3 5 8 12 20 30 40 0; do
     compose pull --quiet "$1" && return 0
     sleep "$pause"
   done
