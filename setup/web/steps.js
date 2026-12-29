@@ -1,7 +1,7 @@
 "use strict";
 
 /* The guided steps of "Go further". A line that starts with "$ " is a command
-   to copy. <user>, <ip> and <project> are filled by the page. Each step names
+   to copy. <user>@<ip>, <ip> and <project> are filled by the page. Each step names
    the real file it is about: they are there to be read. */
 
 const LESSONS_MORE = {
@@ -55,7 +55,7 @@ const LESSONS_MORE = {
         todo: [["Open the list. Each block has a name that says what it does.", "$ less <project>/ansible/roles/hardening/tasks/main.yml"], ["Ask what would change. Nothing is modified.", "$ cd \"<project>\" && ./scripts/ansible.sh --check --diff"], "Lines with `-` go away, lines with `+` come in."],
         more: "`scripts/ansible.sh` keeps Ansible in `state/ansible`, at the version chosen by the project. Delete that folder and nothing of it is left." } },
     { id: "apply", link: "https://help.ubuntu.com/community/UFW",
-      fr: { title: "Applique", why: "Même liste, cette fois pour de vrai. Un retour en arrière est armé avant le premier changement.",
+      fr: { title: "Applique", why: "Même liste, cette fois pour de vrai. Un retour en arrière est prêt avant le premier changement.",
         todo: [["Lance la protection.", "$ cd \"<project>\" && ./install.sh --protect"], "Garde ce terminal ouvert."],
         more: "Le pare-feu a deux parties : ufw pour l'ordinateur, et la chaîne `DOCKER-USER` pour les applications, car Docker passe devant ufw. Lis `ansible/roles/hardening/templates/docker-user.rules.j2`." },
       en: { title: "Apply", why: "Same list, for real this time. A way back is armed before the first change.",

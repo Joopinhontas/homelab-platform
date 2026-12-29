@@ -20,7 +20,7 @@ const CARDS = {
     changes: () => [
       t("{?ssh|SSH} n'accepte plus que ta {?key|clé}, et bloque ceux qui insistent.", "{?ssh|SSH} only accepts your {?key|key}, and blocks those who keep trying."),
       t("Un {?firewall|pare-feu} arrête ce qui vient d'Internet. Ta maison garde l'accès aux applications.", "A {?firewall|firewall} stops what comes from the internet. Your home keeps access to the apps."),
-      t("Les correctifs de sécurité s'installent la nuit.", "Security fixes are installed at night."),
+      t("Les correctifs de sécurité s'installent chaque jour.", "Security fixes are installed every day."),
     ],
     risk: () => t("Te fermer la porte à toi-même. Pour l'éviter, tout revient comme avant si tu ne confirmes pas en 10 minutes.", "Locking yourself out. To avoid it, everything goes back to before if you do not confirm within 10 minutes."),
     undo: () => t("Une commande remet les réglages d'avant, même des mois plus tard.", "One command brings the earlier settings back, even months later."),
@@ -153,7 +153,11 @@ function checkup() {
 
 /* ---- 2. Protect: this page explains, the terminal does ---- */
 
-const sshLine = (extra = "") => `ssh ${extra}${more().user}@${info.lan_ip}`;
+const sshPlace = () => { // your account on the server, and the port when it is not the usual one
+  const port = more().protect.port || 22;
+  return `${port === 22 ? "" : `-p ${port} `}${more().user}@${info.lan_ip}`;
+};
+const sshLine = () => `ssh ${sshPlace()}`;
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 const left = () => Math.max(0, Math.round(more().protect.until - Date.now() / 1000));
 setInterval(() => { const node = $("countdown"); if (node && kept?.more) node.textContent = clock(left()); }, 1000);
@@ -173,37 +177,47 @@ function unsupported() {
 }
 
 function confirming() {
+  const { remote } = more().protect; // without an SSH server, there is no connection to prove
   return el("section", { class: "outcome" },
-    el("h2", {}, t("Confirme que tu peux encore entrer", "Confirm that you can still get in")),
+    el("h2", {}, remote ? t("Confirme que tu peux encore entrer", "Confirm that you can still get in") : t("Confirme que tout marche", "Confirm that everything works")),
     el("p", { class: "timer" }, el("span", { id: "countdown" }, clock(left())), " ", t("avant le retour en arrière", "before it all goes back")),
-    el("ol", { class: "todo" },
+    el("ol", { class: "todo" }, remote ? [
       el("li", {}, el("p", {}, t("Garde le premier terminal ouvert.", "Keep the first terminal open."))),
       el("li", {}, el("p", {}, t("Sur ton ordinateur, ouvre un NOUVEAU terminal et connecte-toi.", "On your own computer, open a NEW terminal and connect.")), command(sshLine())),
-      el("li", {}, el("p", {}, t("Dans ce nouveau terminal, confirme.", "In this new terminal, confirm.")), command(inProject("./install.sh --protect --confirm")))),
+      el("li", {}, el("p", {}, t("Dans ce nouveau terminal, confirme.", "In this new terminal, confirm.")), command(inProject("./install.sh --protect --confirm"))),
+    ] : [
+      el("li", {}, el("p", {}, t("Ouvre cette page depuis un autre appareil de la maison.", "Open this page from another device at home."))),
+      el("li", {}, el("p", {}, t("Elle répond ? Confirme dans le terminal du serveur.", "Does it answer? Confirm in the terminal of the server.")), command(inProject("./install.sh --protect --confirm"))),
+    ]),
     el("p", {}, t("Tu n'y arrives pas ? Ne fais rien. Tout revient comme avant, même si l'ordinateur redémarre.", "It does not work? Do nothing. Everything goes back to before, even if the computer restarts.")));
 }
 
 function protectedNow() {
-  const { done, when } = more().protect;
+  const { done, when, exceptions } = more().protect;
   return [
     el("p", { class: "passed" }, mark("done"), t("Serveur protégé", "Server protected")),
     el("ul", { class: "points" }, done.map((item) => el("li", { class: "point fine" }, mark("done"), el("div", {}, el("b", {}, both(item)), el("p", {}, tell(both(item.why))))))),
+    exceptions > 0 && el("div", { class: "problem" }, el("b", {}, t("SSH accepte encore un mot de passe dans certains cas", "SSH still accepts a password in some cases")),
+      el("p", {}, t("Tes réglages le demandent dans un bloc « Match ». La protection n'y a pas touché : à toi de voir s'il sert encore.", "Your settings ask for it in a \"Match\" block. The protection left it alone: see if you still need it."))),
     el("p", { class: "hint after" }, t(`En place depuis ${moment(when)}.`, `In place since ${moment(when)}.`)),
     el("section", { class: "part folds" },
       fold("undo-protect", t("Revenir en arrière", "Go back"), el("p", {}, t("Cette commande remet les réglages d'avant.", "This command brings the earlier settings back.")), command(inProject("./install.sh --protect --undo"))),
       fold("not-protect", t("Ce que ça ne fait pas", "What it does not do"),
+        el("p", {}, t("Tes applications ne répondent plus depuis Internet, même si ta box leur ouvre un port. Pour y accéder de loin, passe par un tunnel.", "Your apps no longer answer from the internet, even if your router opens a port for them. To reach them from afar, use a tunnel.")),
         el("p", {}, t("Ça ne remplace ni un bon mot de passe, ni les mises à jour des applications, ni les réglages de ta box.", "It does not replace a good password, the updates of the apps, or the settings of your router.")))),
   ];
 }
 
 function protect(part) {
-  const now = more().protect.state, title = [home_(), el("h1", {}, CARDS.protect.name())];
+  const { state: now, why } = more().protect, title = [home_(), el("h1", {}, CARDS.protect.name())];
   if (more().system.supported === false) return [title, el("p", { class: "lead" }, CARDS.protect.what()), unsupported()];
   if (now === "waiting") return [title, confirming()];
   if (now === "on") return [title, protectedNow()];
   const back = now === "back" && el("section", { class: "outcome problem" },
     el("h2", {}, mark("failed"), t("Tout est revenu comme avant", "Everything is back to before")),
-    el("p", {}, t("Personne n'a confirmé dans les 10 minutes. Rien n'a été perdu, tu peux recommencer.", "Nobody confirmed within 10 minutes. Nothing was lost, you can start again.")));
+    el("p", {}, why === "failed"
+      ? t("L'installation s'est arrêtée en route. Rien n'a été perdu. Le détail est dans /var/log/arr-stack-protect.log sur le serveur.", "It stopped on the way. Nothing was lost. The details are in /var/log/arr-stack-protect.log on the server.")
+      : t("Personne n'a confirmé dans les 10 minutes. Rien n'a été perdu, tu peux recommencer.", "Nobody confirmed within 10 minutes. Nothing was lost, you can start again.")));
   if (part !== "go") return [title, el("p", { class: "lead" }, CARDS.protect.what()), back, facts("protect"), twoWays("#protect-go", "#protect-guide")];
   return [
     crumb("#protect", CARDS.protect.name()),
@@ -220,7 +234,8 @@ function protect(part) {
       ].map((line) => el("li", {}, el("p", {}, tell(line)))))),
     el("section", { class: "part folds" },
       fold("terminal", t("Ouvrir un terminal", "Open a terminal"),
-        el("p", {}, t("Sur le serveur : cherche « Terminal » dans les applications. Depuis un autre ordinateur (Terminal sur Mac, PowerShell sur Windows) :", "On the server: look for \"Terminal\" in the apps. From another computer (Terminal on a Mac, PowerShell on Windows):")), command(sshLine())),
+        el("p", {}, t("Sur le serveur : cherche « Terminal » dans les applications. Depuis un autre ordinateur (Terminal sur Mac, PowerShell sur Windows) :", "On the server: look for \"Terminal\" in the apps. From another computer (Terminal on a Mac, PowerShell on Windows):")), command(sshLine()),
+        el("p", { class: "hint" }, t("Tu as changé le port de SSH ? Ajoute -p et son numéro.", "Did you change the port of SSH? Add -p and its number."))),
       fold("looks", t("Voir à quoi ça ressemble", "See what it looks like"), el("pre", { class: "notes", tabindex: "0" }, both(more().protect.sample)))),
     el("p", { class: "after" }, el("a", { href: "#protect-guide" }, t("Je préfère être guidé, pour apprendre", "I would rather be guided, to learn"))),
   ];
@@ -401,8 +416,8 @@ function lesson(card) {
   const at = steps[card], now = all[at], last = at === all.length - 1, passed = done.includes(now.id) || !kept.on; // nobody to check
   const seen = more().guide?.[card]?.seen?.[now.id];
   const go = (by) => { steps[card] += by; draw(); };
-  const values = { user: more().user, ip: info.lan_ip, project: more().project };
-  const filled = (text) => text.replace(/<(user|ip|project)>/g, (_, key) => values[key]);
+  const values = { "user>@<ip": sshPlace(), ip: info.lan_ip, project: more().project };
+  const filled = (text) => text.replace(/<(user>@<ip|ip|project)>/g, (_, key) => values[key]);
   return [
     crumb(`#${card}`, CARDS[card].name()),
     el("p", { class: "progress" }, el("span", { class: "marks", "aria-hidden": "true" }, all.map((one, i) => el("i", { class: i <= at ? "past" : "" }))), t(`Étape ${at + 1} sur ${all.length}`, `Step ${at + 1} of ${all.length}`)),

@@ -62,6 +62,13 @@ class Probe(unittest.TestCase):
         self.write("/etc/ssh/sshd_config", "Match User backup\n  PasswordAuthentication no\n")
         self.assertEqual(probe.ssh()["passwordauthentication"], "yes")
 
+    def test_a_password_for_some_people(self):
+        self.write("/etc/ssh/sshd_config", "PasswordAuthentication no\nMatch User scanner\n\tPasswordAuthentication yes\nMatch Address 192.0.2.0/24\n  PasswordAuthentication no\n")
+        self.write("/etc/ssh/sshd_config.d/20-old.conf", "Match Group family\nKbdInteractiveAuthentication = yes\nPasswordAuthentication yes\n")
+        self.write("/etc/ssh/sshd_config.d/20-old.conf.bak", "Match all\nPasswordAuthentication yes\n")
+        found = probe.ssh()
+        self.assertEqual((found["passwordauthentication"], found["exceptions"]), ("no", 2))
+
     def test_no_ssh_and_not_started(self):
         self.assertEqual(probe.ssh(), {"there": False})
         self.write("/etc/ssh/sshd_config")
@@ -132,6 +139,13 @@ class Judging(unittest.TestCase):
             "SSH accepte les mots de passe", "2 correctifs de sécurité attendent", "SSH accepte le compte root",
             "Tes applications passent devant le pare-feu", "D'autres programmes sont ouverts au réseau : smbd (445)"])
 
+    def test_an_exception_is_said(self):
+        some = {**SAFE, "ssh": {**SAFE["ssh"], "exceptions": 1}}
+        for admin in (None, {**ADMIN, "ssh": {"there": True, "passwordauthentication": "no", "kbdinteractiveauthentication": "no", "permitrootlogin": "no"}}):
+            found = self.judge(settings=some, admin=admin)
+            self.assertEqual([one["fr"] for one in found["improve"]], ["SSH accepte encore un mot de passe dans certains cas"])
+            self.assertNotIn("SSH refuse les mots de passe", [one["fr"] for one in found["good"]])
+
     def test_rules_in_front_of_docker(self):
         found = self.judge(admin={**ADMIN, "docker_rules": "some"})
         self.assertEqual(found["improve"], [])
@@ -154,6 +168,8 @@ class Judging(unittest.TestCase):
             ("-A DOCKER-USER -s 203.0.113.0/24 -i eth0 -j DROP\n", '"some"'),
             ("-A DOCKER-USER -i eth0 -p tcp -m tcp --dport 8096 -j DROP\n", '"some"'),
             ("-A DOCKER-USER -m conntrack --ctstate INVALID -j DROP\n", '"some"'),
+            (back + "-A DOCKER-USER -s 192.168.0.0/16 -j RETURN\n-A DOCKER-USER -p tcp -m conntrack --ctorigdstport 6881 -j RETURN\n"
+             "-A DOCKER-USER -m conntrack --ctstate DNAT -j DROP\n", "true"),  # the rules of --protect, read where they are called
             ("-A DOCKER-USER -j RETURN\n-A DOCKER-USER -i eth0 -j DROP\n", "false"),
         ):
             with self.subTest(rules):
@@ -287,9 +303,51 @@ class FurtherRequests(base.Planning):
         self.assertNotIn("protect", jobs.ACTIONS)
         with self.assertRaises(ValueError):
             self.keeper().answer({"what": "job", "action": "protect"})
-        for card, step in (("protect", "apply"), ("checkup", "x"), ("../x", "ssh")):
+        for card, step in (("protect", "x"), ("checkup", "x"), ("../x", "ssh")):
             with self.assertRaises(KeyError):
                 self.keeper().answer({"what": "lesson", "card": card, "step": step})
+        for name in sorted(os.listdir(os.path.join(PROJECT, "setup"))):
+            if name.endswith(".py"):  # the page shows the command, nothing here runs it
+                text = project_file("setup", name)
+                self.assertNotRegex(text, r"\[[^\]]*(protect\.sh|ansible\.sh|--protect)", name)
+
+    def protected(self, **now):
+        store.save("shown/protect.json", {"state": "off", "key": 0, "done": [], **now})
+
+    def step(self, name):
+        self.keeper().answer({"what": "lesson", "card": "protect", "step": name})
+        return further.shown("/p")["guide"]["protect"]
+
+    def test_the_steps_of_the_protection(self):
+        for listens, fr in (({"there": True, "starts": True}, "L'étape suivante"), ({"there": False}, "aucun serveur SSH"), (None, "L'étape suivante")):
+            with mock.patch("lessons.checkup.settings", lambda job, listens=listens: listens and {"ssh": listens}):
+                self.assertIn(fr, self.step("key")["seen"]["key"]["fr"])
+        with mock.patch("lessons.checkup.settings", lambda job: {"ssh": {"there": True, "starts": True}}):
+            self.assertIn("Aucune connexion", self.step("proof")["problems"][0]["fr"])
+        self.protected(key=1)
+        self.assertIn("proof", self.step("proof")["done"])
+        self.assertIn("Ansible", self.step("read")["problems"][0]["fr"])
+        os.makedirs(store.place("ansible", "0123456789ab"))
+        self.assertIn("read", self.step("read")["done"])
+        self.assertEqual(self.step("apply")["done"], ["key", "proof", "read"])
+        self.protected(state="waiting", done=["ssh", "firewall"])
+        self.assertIn("2 protections", self.step("apply")["seen"]["apply"]["fr"])
+        self.assertIn("NOUVELLE", self.step("confirm")["problems"][0]["fr"])
+        self.protected(state="on", done=["ssh"])
+        self.assertEqual(self.step("confirm")["done"], ["key", "proof", "read", "apply", "confirm"])
+        self.protected(state="back", why="expired")  # what is gone is not "done" any more
+        self.assertEqual(further.shown("/p")["guide"]["protect"]["done"], ["key", "proof", "read"])
+        self.assertIn("revenu comme avant", self.step("apply")["problems"][0]["fr"])
+
+    def test_the_page_and_the_terminal_say_the_same_thing(self):
+        script = project_file("scripts", "protect.sh")
+        self.assertEqual(sorted(set(re.findall(r"passed\+=\((\w+)\)", script))), sorted(further.PROTECTED))
+        for text in further.SAMPLE.values():
+            for line in text.splitlines():
+                self.assertIn(re.split(r" \(| ?: fail| \[|, sauf|, except", line)[0], script)  # up to the part that varies
+        self.protected(state="on", done=["ssh", "unknown"], port=2222, until=0, when=1)
+        shown = further.shown("/p")["protect"]
+        self.assertEqual(([one["en"] for one in shown["done"]], shown["port"]), (["SSH with a key only"], 2222))
 
     def test_a_step_is_checked(self):
         one = self.keeper()

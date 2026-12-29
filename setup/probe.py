@@ -62,6 +62,24 @@ def ssh_lines(path, closed, depth=0):
             yield word.replace("challengeresponse", "kbdinteractive"), parts[1].split("#")[0].strip().strip('"').lower()
 
 
+def exceptions():
+    """How many "Match" blocks take passwords for some people, some places."""
+    count = 0
+    for path in ("/etc/ssh/sshd_config", *(f"/etc/ssh/sshd_config.d/{name}" for name in names("/etc/ssh/sshd_config.d") if name.endswith(".conf"))):
+        try:
+            text = text_of(path) or ""
+        except PermissionError:
+            continue  # already in the list of the closed ones
+        inside = False
+        for line in text.splitlines():
+            word, _, value = re.sub(r"[\s=]+", " ", line.strip().lower()).partition(" ")
+            if word == "match":
+                inside = True
+            elif inside and word in ("passwordauthentication", "kbdinteractiveauthentication") and value.startswith("yes"):
+                count, inside = count + 1, False
+    return count
+
+
 def ssh():
     closed, found = [], {}
     if text_of("/etc/ssh/sshd_config") is None:
@@ -69,7 +87,7 @@ def ssh():
     for word, value in ssh_lines("/etc/ssh/sshd_config", closed):
         found.setdefault(word, value)
     return {"there": True, "starts": starts("ssh.service", "sshd.service", "ssh.socket", "sshd.socket"), "closed": closed,
-            **{word: found.get(word, usual) for word, usual in SSH.items()}}
+            "exceptions": exceptions(), **{word: found.get(word, usual) for word, usual in SSH.items()}}
 
 
 def starts(*units):

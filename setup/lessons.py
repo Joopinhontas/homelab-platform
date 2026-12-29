@@ -4,11 +4,13 @@ Each function answers with a problem to fix, or with what it saw from here, so
 that you can compare with your own screen.
 """
 
+import glob
 import os
 from types import SimpleNamespace
 
 import checkup
 import dns
+import further
 import https
 import monitoring
 import store
@@ -117,8 +119,58 @@ def _apply(engine, env):
     return both(f"Vu d'ici : https://{whole} répond, avec un vrai certificat.", f"Seen from here: https://{whole} answers, with a real certificate.")
 
 
+# The protection runs as administrator, out of our reach. It only leaves a few
+# words in shown/protect.json, and that is all we read here.
+
+
+def _nobody_listens(engine, env):
+    host = checkup.settings(SimpleNamespace(engine=engine, env=env))
+    ssh = host and host["ssh"]
+    return bool(ssh) and (not ssh["there"] or not ssh["starts"])
+
+
+def _key(engine, env):
+    if _nobody_listens(engine, env):
+        return both("Vu d'ici : aucun serveur SSH. Pas besoin de clé, passe à l'étape 3.", "Seen from here: no SSH server. No key is needed, go to step 3.")
+    return both("Une clé ne se voit pas d'ici. L'étape suivante prouve qu'elle marche.", "A key cannot be seen from here. The next step proves that it works.")
+
+
+def _proof(engine, env):
+    seen = further.protection().get("key")
+    if seen:
+        return both("Vu d'ici : une connexion avec ta clé a réussi.", "Seen from here: a connection with your key worked.")
+    if _nobody_listens(engine, env):
+        return both("Vu d'ici : aucun serveur SSH. Rien à prouver.", "Seen from here: no SSH server. Nothing to prove.")
+    raise NotYet("Aucune connexion avec ta clé pour l'instant. Lance l'attente sur le serveur, puis connecte-toi depuis ton ordinateur.",
+                 "No connection with your key yet. Start waiting on the server, then connect from your computer.")
+
+
+def _read(engine, env):
+    if not glob.glob(store.place("ansible", "[0-9a-f]" * 12)):
+        raise NotYet("Ansible n'a pas encore tourné. Lance la deuxième commande.", "Ansible has not run yet. Run the second command.")
+    return both("Vu d'ici : Ansible est prêt. Il n'a rien changé.", "Seen from here: Ansible is ready. It changed nothing.")
+
+
+def _protected(engine, env):
+    now = further.protection()
+    if now["state"] == "back":
+        raise NotYet("Tout est revenu comme avant. Relance la commande, puis confirme dans les 10 minutes.",
+                     "Everything is back to before. Run the command again, then confirm within 10 minutes.")
+    if now["state"] not in ("waiting", "on"):
+        raise NotYet("La protection n'est pas encore en place. Le terminal dit où elle en est.", "The protection is not in place yet. The terminal says where it stands.")
+    return both(f"Vu d'ici : {len(now['done'])} protections en place.", f"Seen from here: {len(now['done'])} protections in place.")
+
+
+def _confirmed(engine, env):
+    _protected(engine, env)
+    if further.protection()["state"] != "on":
+        raise NotYet("Pas encore confirmé. Fais-le depuis une NOUVELLE connexion.", "Not confirmed yet. Do it from a NEW connection.")
+    return both("Vu d'ici : confirmé. Le retour automatique est désarmé.", "Seen from here: confirmed. The automatic way back is off.")
+
+
 STEPS = {
     "checkup": {"ssh": _ssh, "ports": _ports, "files": _files},
+    "protect": {"key": _key, "proof": _proof, "read": _read, "apply": _protected, "confirm": _confirmed},
     "monitoring": {"read": lambda engine, env: None, "start": _start, "ask": _ask},
     "https": {"token": _token, "name": _name, "plan": _plan, "apply": _apply},
 }

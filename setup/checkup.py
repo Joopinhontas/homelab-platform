@@ -274,6 +274,10 @@ def judge_computer(host, admin, project, better, fine, unsure):
             better("first", "SSH accepte les mots de passe", "SSH accepts passwords",
                    "Des robots en essaient des milliers par jour dès qu'un ordinateur est visible d'Internet. Une {?key|clé} ne se devine pas.",
                    "Bots try thousands of them a day as soon as a computer is visible from the internet. A {?key|key} cannot be guessed.", go="protect")
+        elif ssh.get("exceptions"):
+            better("next", "SSH accepte encore un mot de passe dans certains cas", "SSH still accepts a password in some cases",
+                   "Une exception « Match » de /etc/ssh/sshd_config le demande. Si elle ne sert plus, efface-la.",
+                   "A \"Match\" exception in /etc/ssh/sshd_config asks for it. If you no longer need it, delete it.")
         else:
             fine("SSH refuse les mots de passe", "SSH refuses passwords", "Il faut ta {?key|clé} pour entrer.", "Your {?key|key} is needed to get in.")
         if ssh["permitrootlogin"] == "yes":
