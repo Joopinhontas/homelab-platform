@@ -21,6 +21,7 @@ import traceback
 
 import backup
 import checkup
+import https
 import monitoring
 import release
 import store
@@ -40,7 +41,7 @@ MAX_SECONDS = 2 * 3600
 SAME_RUN = 900  # an app update this soon after a project update belongs to it
 # Everything that can be asked for. Nothing else is ever run.
 ACTIONS = ("check", "apps", "project", "undo", "restore", "repair", "options", "forget",
-           "checkup", "monitoring", "unmonitoring", *upkeep.TASKS)
+           "checkup", "monitoring", "unmonitoring", "https", "unhttps", "names", *upkeep.TASKS)
 
 STEPS = {
     "space": ("Vérifier la place libre", "Check the free space"),
@@ -65,6 +66,11 @@ STEPS = {
     "measure": ("Vérifier que les mesures arrivent", "Check that measurements come in"),
     "stop": ("Préparer le retrait", "Prepare the removal"),
     "clean": ("Retirer les services", "Remove the services"),
+    "ports": ("Vérifier que la place est libre", "Check that the way is clear"),
+    "names": ("Faire mener le nom ici", "Make the name lead here"),
+    "traefik": ("Installer Traefik avec Terraform", "Install Traefik with Terraform"),
+    "certificate": ("Obtenir le certificat (quelques minutes)", "Get the certificate (a few minutes)"),
+    "reach": ("Essayer l'adresse", "Try the address"),
 }
 PLANS = {
     "apps": ("space", "before", "pull", "backup", "restart", "check"),
@@ -77,6 +83,9 @@ PLANS = {
     "checkup": ("settings", "doors", "docker", "flaws"),
     "monitoring": ("space", "backup", "pull", "begin", "account", "measure"),
     "unmonitoring": ("backup", "stop", "clean"),
+    "https": ("ports", "names", "traefik", "certificate", "reach"),
+    "unhttps": ("clean",),
+    "names": ("names", "certificate", "reach"),
 }
 
 
@@ -282,6 +291,7 @@ class Job:
         said = self.found(waiting + newer)
         if problems and all(app["newer"] is None for app in apps.values()):
             raise StepError("Impossible de joindre les serveurs de mise à jour.", "The update servers cannot be reached.", "\n".join(problems))
+        https.look(self)
         upkeep.shown("check", state="done", message=said, level="ok", waiting=waiting + newer,
                      automatic=bool(self.options.get("automatic")))
         self.close("done", said, "\n".join(problems), waiting=waiting + newer)
@@ -599,6 +609,7 @@ class Job:
             return self.go_back(problems)
         self.keep_previous(moved)
         self.refresh()
+        https.refresh(self)
         fr, en = f"Version {self.memo['version']} installée.", f"Version {self.memo['version']} installed."
         if self.memo["yours"]:
             fr += f" Tes versions des fichiers modifiés sont gardées dans state/backups/{self.memo['files']}."
@@ -692,6 +703,7 @@ class Job:
             self.leave_newer_parts(files)
             self.put_files_back()
             self.step("files", "done")
+            https.refresh(self)
         self.step("restart")
         self.memo["services"] = self.services()
         self.compose("up", "-d", *(["--remove-orphans"] if files else []))
@@ -709,7 +721,11 @@ class Job:
             return self.close("broken", both("L'ancienne version est revenue, mais une liaison ne répond pas.",
                                              "The older version is back, but a connection does not answer."), problems)
         if files:
-            return self.close("done", both(f"La version {last['from']} est revenue.", f"Version {last['from']} is back."))
+            fr, en = f"La version {last['from']} est revenue.", f"Version {last['from']} is back."
+            if self.memo.get("unnamed"):  # it does not know how to keep it
+                fr += f" Elle ne connaît pas le HTTPS : {self.memo['unnamed']} a été retiré."
+                en += f" It does not know HTTPS: {self.memo['unnamed']} was removed."
+            return self.close("done", both(fr, en))
         return self.close("done", both("L'ancienne version est revenue.", "The older version is back."))
 
     def can_go_back(self, last):
@@ -731,13 +747,17 @@ class Job:
 
     def leave_newer_parts(self, files):
         """The older version does not know what was added since, such as
-        monitoring: it is taken out first. Its measurements are kept."""
+        monitoring or HTTPS: it is taken out first. Measurements are kept."""
         added = json.loads(self.archived(files, ".added"))
         listed = (self.env.get("COMPOSE_FILE") or "docker-compose.yml").split(":")
         # Before 1.1, the monitoring file was another one, on its own.
         gone = [name for name in listed if name in added or (name == monitoring.FILE and release.number(self.memo["from"]) < (1, 1, 0))]
         if monitoring.FILE in gone:
             monitoring.leave(self)
+        record = store.load("private/https.json")
+        if "setup/https.py" in added and record:
+            self.note("undo", unnamed=record["domain"])
+            https.take_away(self, record)
         if gone:
             self.write_env(COMPOSE_FILE=":".join(name for name in listed if name not in gone))
 
@@ -834,6 +854,7 @@ class Job:
             self.compose("up", "-d")
             raise StepError("Impossible d'ajouter cet outil. Rien d'autre n'a changé.", "This tool could not be added. Nothing else has changed.",
                             getattr(error, "detail", "") or str(error)) from None
+        https.write_names(self.env)
         left = [name for name in {*store.load("shown/left.json", []), *removed} if name in tools.EXTRAS and name not in wanted]
         store.save("shown/left.json", sorted(left))
         names = lambda list_: ", ".join(tools.TOOLS[name].name for name in list_)
@@ -917,9 +938,20 @@ class Job:
 
     def do_monitoring(self):
         monitoring.add(self)
+        https.write_names(self.env)
 
     def do_unmonitoring(self):
         monitoring.remove(self)
+        https.write_names(self.env)
+
+    def do_https(self):
+        https.add(self)
+
+    def do_unhttps(self):
+        https.remove(self)
+
+    def do_names(self):
+        https.check(self)
 
     # ---- After a power cut ----
 

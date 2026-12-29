@@ -23,6 +23,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         """Silent: an address or a header may hold a secret."""
 
+    def policy(self):
+        return POLICY
+
     def reply(self, status, body=b"", kind="application/json", headers=()):
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
@@ -34,7 +37,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", POLICY)
+        self.send_header("Content-Security-Policy", self.policy())
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()

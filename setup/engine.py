@@ -116,8 +116,8 @@ class Engine:
         finally:
             self.remove(one)
 
-    def logs(self, name, tail="all"):
-        raw = self.ask("GET", f"/containers/{name}/logs", stdout=1, stderr=1, tail=tail)
+    def logs(self, name, tail="all", since=0):
+        raw = self.ask("GET", f"/containers/{name}/logs", stdout=1, stderr=1, tail=tail, since=since)
         return b"".join(text for _, text in frames(raw)).decode("utf-8", "replace")
 
     def execute(self, name, command, timeout=60):

@@ -264,6 +264,7 @@ def take_away(job, keep):
             if os.path.isdir(path) and not os.path.islink(path):
                 shutil.rmtree(path)
     store.drop("secrets/grafana")
+    store.unlearn("monitoring")
 
 
 # ---- What the keeper does every 30 seconds ----

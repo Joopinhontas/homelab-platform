@@ -22,6 +22,7 @@ import urllib.parse
 import urllib.request
 
 import further
+import https
 import links
 import look
 import monitoring
@@ -56,7 +57,7 @@ APPS = {
 HELPERS = {"flaresolverr": 8191, "recyclarr": None, "unpackerr": None}
 KEYS = ("radarr", "sonarr", "prowlarr", "bazarr", "lidarr")
 # The password is asked again before these: they change the apps.
-SERIOUS = ("update", "apps", "project", "undo", "restore", "options", "forget", "monitoring", "unmonitoring")
+SERIOUS = ("update", "apps", "project", "undo", "restore", "options", "forget", "monitoring", "unmonitoring", "https", "unhttps")
 VPN = env("VPN") == "on"
 
 
@@ -222,7 +223,8 @@ def public():
         # Only what helps the house: how many, never which versions.
         "updates": sum(bool(app["newer"]) for app in updates.get("apps", {}).values())
         + bool(((updates.get("project") or {}).get("latest") or {}).get("newer")),
-        "alerts": {name: one["message"] for name, one in tasks.items() if one.get("level", "ok") != "ok" or one["state"] == "failed"} | measured_alerts(),
+        "alerts": {name: one["message"] for name, one in tasks.items() if one.get("level", "ok") != "ok" or one["state"] == "failed"} | measured_alerts() | https.warning(),
+        "names": (https.now() or {}).get("names", {}),
         "job": {key: job.get(key) for key in ("id", "action", "state", "started", "finished", "message", "steps")} if job else None,
     }
 
@@ -272,7 +274,7 @@ def leave(request):
 
 
 WORDS = ("what", "action", "idle", "backup", "tools", "tool", "go", "search", "task", "on", "every", "at", "limits", "confirmed",
-         "flaws", "keep", "card", "step")
+         "flaws", "keep", "card", "step", "provider", "domain", "secrets")
 
 
 def lend(app, username, hashed):
@@ -347,7 +349,7 @@ def host_allowed(host):
         return True
     except ValueError:
         own = env("DASHBOARD_HOSTS", "").replace(",", " ").lower().split()
-        return name == "localhost" or name.endswith(".local") or name in own
+        return name == "localhost" or name.endswith(".local") or name in own or name == (https.now() or {}).get("home")
 
 
 class Handler(pages.Handler):
@@ -360,6 +362,20 @@ class Handler(pages.Handler):
             if name == "arr_dashboard":
                 return value
         return ""
+
+    def policy(self):
+        """The page of the padlock also tries your name from where you are."""
+        mine = https.now()
+        return pages.POLICY.replace("connect-src 'self'", f"connect-src 'self' https://{mine['home']}") if mine else pages.POLICY
+
+    def behind(self):
+        """Did this come through Traefik? Only it may say who is asking."""
+        if not https.now():
+            return False
+        try:
+            return self.client_address[0] == socket.gethostbyname("traefik")
+        except OSError:
+            return False
 
     def do_GET(self):
         if not host_allowed(self.headers.get("Host", "")):
@@ -405,7 +421,7 @@ class Handler(pages.Handler):
 
     def checked(self, username, data):
         """Is the password right? Answers the page itself when it is not."""
-        address = self.client_address[0]
+        address = self.headers.get("X-Real-Ip", "") if self.behind() else self.client_address[0]
         wait = self.door.wait(address)
         if wait:
             self.reply(429, {"error": "wait", "seconds": wait}, headers=[("Retry-After", str(wait))])
@@ -457,11 +473,11 @@ class Handler(pages.Handler):
             return self.reply(502, {"error": "look"})
         return self.reply(202, {"ok": True})
 
-    @staticmethod
-    def cookie(value, seconds):
+    def cookie(self, value, seconds):
+        safe = "; Secure" if self.behind() else ""
         return (
             "Set-Cookie",
-            f"arr_dashboard={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={seconds}",
+            f"arr_dashboard={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={seconds}{safe}",
         )
 
 

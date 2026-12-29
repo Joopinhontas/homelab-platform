@@ -9,7 +9,8 @@ let status = null; // which apps answer
 let sheet = null; // folders and keys, only after signing in
 
 const nameOf = (id) => ABOUT[id]?.name || id;
-const address = (id, host = location.hostname) => `http://${host.includes(":") && host[0] !== "[" ? `[${host}]` : host}:${info.ports[id]}`;
+/* Opened by its name, this page leads to the other names. */
+const address = (id, host = location.hostname) => location.protocol === "https:" && host === location.hostname && info.names[id] ? `https://${info.names[id]}` : `http://${host.includes(":") && host[0] !== "[" ? `[${host}]` : host}:${info.ports[id]}`;
 const outside = (href, label) => el("a", { href, target: "_blank", rel: "noopener" }, label);
 
 async function ask(path, body) {
@@ -72,7 +73,7 @@ function health() {
   }
   const [alert] = Object.entries(info.alerts);
   if (alert) return { title: ["disk", "DiskFull"].includes(alert[0]) ? t("Le disque se remplit", "The disk is filling up") : t("Un point à regarder", "One thing to look at"), lead: both(alert[1]),
-    go: jobs[alert[0]] || tasks[alert[0]] ? ["#upkeep", t("Voir l'entretien", "Open upkeep")] : ["#monitoring", t("Voir la surveillance", "Open monitoring")] };
+    go: alert[0] === "https" ? ["#https", t("Voir quoi faire", "See what to do")] : jobs[alert[0]] || tasks[alert[0]] ? ["#upkeep", t("Voir l'entretien", "Open upkeep")] : ["#monitoring", t("Voir la surveillance", "Open monitoring")] };
   return { title: t("Tout va bien", "All is well"), good: true };
 }
 
@@ -185,6 +186,7 @@ function cheatSheet() {
         el("b", {}, nameOf(id)),
         info.ports[id] > 0 && where(t("Sur cet ordinateur", "On the server itself"), address(id, "localhost")),
         info.ports[id] > 0 && info.lan_ip && where(t("Depuis la maison", "From your home"), address(id, info.lan_ip)),
+        info.names[id] && where(t("Avec ton nom", "With your name"), `https://${info.names[id]}`),
         where(t("Entre applications", "Between apps"), sheet.inside[id])))),
       el("p", { class: "hint" }, info.vpn
         ? t("Le port des téléchargements est ouvert par le VPN, tu n'as rien à régler.", "The download port is opened by the VPN, nothing to set.")

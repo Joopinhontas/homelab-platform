@@ -267,25 +267,28 @@ const PROVIDERS = {
   duckdns: { name: "DuckDNS", fields: [["token", "Token"]], end: ".duckdns.org", page: "https://www.duckdns.org",
     how: () => t("Connecte-toi sur duckdns.org, ajoute un nom, puis copie le « token » en haut de la page.", "Sign in on duckdns.org, add a name, then copy the \"token\" at the top of the page.") },
   cloudflare: { name: "Cloudflare", fields: [["token", "API token"]], page: "https://dash.cloudflare.com/profile/api-tokens",
-    how: () => t("Crée un jeton avec le modèle « Edit zone DNS », limité à ton domaine.", "Create a token with the \"Edit zone DNS\" template, limited to your domain.") },
+    how: () => t("Crée un jeton avec le modèle « Edit zone DNS ». Ajoute-lui la permission Zone, Zone, Read. Limite-le à ton domaine.", "Create a token with the \"Edit zone DNS\" template. Add the permission Zone, Zone, Read to it. Limit it to your domain.") },
   gandi: { name: "Gandi", fields: [["token", "Personal Access Token"]], page: "https://admin.gandi.net",
-    how: () => t("Crée un jeton d'accès personnel qui gère seulement ce domaine.", "Create a personal access token that only manages this domain.") },
-  ovh: { name: "OVHcloud", fields: [["key", "Application key"], ["secret", "Application secret"], ["consumer", "Consumer key"]], page: "https://www.ovh.com/auth/api/createToken",
-    how: () => t("Crée les trois clés, avec les droits sur /domain/zone/ seulement.", "Create the three keys, with rights on /domain/zone/ only.") },
+    how: () => t("Crée un jeton d'accès personnel, limité à ce domaine, avec le droit de gérer sa configuration technique. Note sa date de fin : il faudra le changer avant.", "Create a personal access token, limited to this domain, with the right to manage its technical configurations. Write down when it ends: you will have to change it before.") },
+  ovh: { name: "OVHcloud", fields: [["key", "Application key"], ["secret", "Application secret"], ["consumer", "Consumer key"]],
+    page: "https://auth.eu.ovhcloud.com/api/createToken?GET=/domain/zone/*&POST=/domain/zone/*&DELETE=/domain/zone/*",
+    how: () => t("La page s'ouvre avec les bons droits déjà remplis, sur tes noms de domaine seulement. Choisis « Unlimited » comme durée.", "The page opens with the right permissions already filled in, on your domain names only. Pick \"Unlimited\" as the validity.") },
 };
-const draft = { provider: "duckdns", name: "", email: "", secrets: {} }; // kept while you move around, gone with the page
+const draft = { provider: "duckdns", name: "", secrets: {} }; // kept while you move around, gone with the page
 
 function domain() {
   const typed = draft.name.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
   const end = PROVIDERS[draft.provider].end;
   return end ? `${typed.replace(end, "") || t("mamaison", "myhome")}${end}` : typed || t("mamaison.fr", "myhome.com");
 }
-const places = (base) => [["dashboard", t("accueil", "home")], ...["jellyfin", "seerr", "radarr", "sonarr"].map((id) => [id, id])].map(([id, first]) => [id, `${first}.${base}`]);
+const placeOf = (id) => (id === "dashboard" ? t("Tableau de bord", "Dashboard") : nameOf(id));
 
-function domainForm() {
+function domainForm(now) {
+  const again = now.state !== "off"; // same name, new key
   const provider = PROVIDERS[draft.provider];
   const preview = el("ul", { class: "found addresses" });
-  const show = () => preview.replaceChildren(...places(domain()).slice(0, 3).map(([id, name]) => el("li", {}, el("span", {}, id === "dashboard" ? t("Tableau de bord", "Dashboard") : nameOf(id)), el("b", {}, `https://${name}`))));
+  const show = () => preview.replaceChildren(...[["dashboard", info.lang === "fr" ? "accueil" : "home"], ["jellyfin", "jellyfin"], ["seerr", "seerr"]]
+    .map(([id, first]) => el("li", {}, el("span", {}, placeOf(id)), el("b", {}, `https://${first}.${domain()}`))));
   show();
   const input = (id, label, value, oninput, extra = {}) => el("div", { class: "field" }, el("label", { class: "name", for: id }, label), el("input", { type: "text", id, value, autocapitalize: "none", autocomplete: "off", spellcheck: "false", oninput, ...extra }));
   const pick = (id, label, note) => el("label", { class: "choice" }, el("input", { type: "radio", name: "provider", value: id, id: `provider-${id}`, checked: draft.provider === id,
@@ -303,9 +306,9 @@ function domainForm() {
         return empty.focus();
       }
       return confirm({
-        title: t("Mettre en place ces adresses ?", "Set up these addresses?"), password: true, go: t("C'est parti", "Go"),
+        title: again ? t("Changer la clé ?", "Change the key?") : t("Mettre en place ces adresses ?", "Set up these addresses?"), password: true, go: t("C'est parti", "Go"),
         text: [t(`${domain()} mènera à cet ordinateur, à la maison seulement.`, `${domain()} will lead to this computer, at home only.`), t("Les adresses actuelles continuent de marcher.", "The current addresses keep working.")],
-        body: { what: "job", action: "https", provider: draft.provider, domain: domain(), email: draft.email, secrets: draft.secrets }, done: () => { draft.secrets = {}; },
+        body: { what: "job", action: "https", provider: draft.provider, domain: domain(), secrets: draft.secrets }, done: () => { draft.secrets = {}; tried = null; location.hash = "#https"; },
       });
     },
   },
@@ -316,37 +319,77 @@ function domainForm() {
   input("domain", provider.end ? t("Le nom choisi", "The name you chose") : t("Ton domaine", "Your domain"), draft.name, (event) => { draft.name = event.target.value; show(); }, { placeholder: t(provider.end ? "mamaison" : "mamaison.fr", provider.end ? "myhome" : "myhome.com") }),
   provider.fields.map(([key, label]) => input(`dns-${key}`, label, draft.secrets[key] || "", (event) => { draft.secrets[key] = event.target.value; }, { type: "password" })),
   el("p", { class: "hint" }, t("Rangé dans un fichier que toi seul peux lire. Jamais affiché ensuite.", "Stored in a file that only you can read. Never shown again.")),
-  input("email", t("Ton adresse e-mail", "Your e-mail address"), draft.email, (event) => { draft.email = event.target.value; }, { type: "text", inputmode: "email", autocomplete: "email" }),
-  el("p", { class: "hint" }, t("Let's Encrypt, qui fabrique le cadenas gratuitement, la demande. Elle n'est donnée à personne d'autre.", "Let's Encrypt, which makes the padlock for free, asks for it. It is given to nobody else.")),
   el("p", { class: "name" }, t("Tu auras", "You will get")), preview,
   el("div", { class: "actions" }, el("button", { class: "go", type: "submit", id: "https-start" }, t("Continuer", "Continue"))));
-  return [crumb("#https", CARDS.https.name()), el("h1", {}, t("Choisis ton nom", "Choose your name")), form];
+  return [crumb("#https", CARDS.https.name()), el("h1", {}, again ? t("Change la clé", "Change the key") : t("Choisis ton nom", "Choose your name")), form];
 }
+
+/* The name may work on the server and not on this device: tries it from here. */
+let tried = null; // null: not yet
+let forbidden = false; // a page opened before the name existed may not try it
+document.addEventListener("securitypolicyviolation", () => { forbidden = true; });
+async function tryFromHere(home) {
+  tried = "busy";
+  const opened = await fetch(`https://${home}/icon.svg`, { mode: "no-cors", cache: "no-store" }).then(() => true, () => false);
+  await new Promise((next) => setTimeout(next, 100));
+  tried = opened || (forbidden ? "unknown" : false);
+  if (location.hash.startsWith("#https")) draw(true);
+}
+
+const onTheRouter = (name) => el("ol", { class: "todo" },
+  el("li", {}, el("p", {}, t("Dans la page de ta box, cherche « DNS rebinding » et ajoute ton nom aux exceptions.", "In the page of your router, look for \"DNS rebinding\" and add your name to the exceptions.")), command(name)),
+  el("li", {}, el("p", {}, t("Pas de réglage de ce genre ? Change le DNS de tes appareils.", "No such setting? Change the DNS of your devices.")), command("9.9.9.9")));
+
+/* Why the name does not work yet, and what to do. */
+const STUCK = {
+  router: (now) => [t("Ta box bloque ce nom", "Your router blocks this name"),
+    t(`Le certificat est prêt, mais ${now.domain} ne répond pas chez toi. Certaines box refusent un nom qui mène à la maison. C'est une protection, pas une panne.`, `The certificate is ready, but ${now.domain} gets no answer at home. Some routers refuse a name that leads home. It is a protection, not a failure.`),
+    onTheRouter(now.domain)],
+  record: (now) => [t("Le nom ne mène pas encore ici", "The name does not lead here yet"),
+    t(`Le certificat est prêt. Il manque une ligne chez ${PROVIDERS[now.provider].name}. Si elle vient d'être créée, attends quelques minutes.`, `The certificate is ready. A line is missing at ${PROVIDERS[now.provider].name}. If it was just created, wait a few minutes.`),
+    now.provider === "duckdns"
+      ? el("ol", { class: "todo" }, el("li", {}, el("p", {}, rich(t("Sur [duckdns.org](https://www.duckdns.org), mets cette adresse dans « current ip », puis **update ip**.", "On [duckdns.org](https://www.duckdns.org), put this address in \"current ip\", then **update ip**."))), command(now.record.value)))
+      : el("ol", { class: "todo" },
+        el("li", {}, el("p", {}, rich(t("Ajoute un enregistrement de type `A` avec ce nom. Certaines pages veulent seulement ce qui vient avant ton domaine.", "Add a record of type `A` with this name. Some pages only want what comes before your domain."))), command(now.record.name)),
+        el("li", {}, el("p", {}, t("Comme valeur, l'adresse de cet ordinateur. Pas de proxy, pas de nuage orange.", "As its value, the address of this computer. No proxy, no orange cloud.")), command(now.record.value)))],
+  closed: () => [t("Le nom mène ici, mais personne ne répond", "The name leads here, but nobody answers"),
+    t("Un pare-feu bloque sans doute le port 443 de cet ordinateur.", "A firewall probably blocks port 443 of this computer."),
+    el("ol", { class: "todo" }, el("li", {}, el("p", {}, t("Vois si Traefik tourne.", "See if Traefik is running.")), command("docker ps --filter name=traefik")))],
+};
 
 function https(part) {
   const now = more().https, title = [home_(), el("h1", {}, CARDS.https.name())];
+  if (part === "go") return domainForm(now);
   if (now.state === "blocked") {
-    return [title, el("section", { class: "outcome problem" }, el("h2", {}, mark("failed"), t("Ta box bloque ce nom", "Your router blocks this name")),
-      el("p", {}, t(`Le certificat est prêt, mais ${now.domain} ne répond pas chez toi. Certaines box refusent un nom qui mène à la maison. C'est une protection, pas une panne.`, `The certificate is ready, but ${now.domain} gets no answer at home. Some routers refuse a name that leads home. It is a protection, not a failure.`)),
-      el("ol", { class: "todo" },
-        el("li", {}, el("p", {}, t("Dans la page de ta box, cherche « DNS rebinding » et ajoute ton nom aux exceptions.", "In the page of your router, look for \"DNS rebinding\" and add your name to the exceptions.")), command(now.domain)),
-        el("li", {}, el("p", {}, t("Pas de réglage de ce genre ? Change le DNS de tes appareils.", "No such setting? Change the DNS of your devices.")), command("9.9.9.9"))),
-      el("button", { type: "button", class: "small", id: "again-https", onclick: () => request({ what: "job", action: "names" }) }, t("Vérifier à nouveau", "Check again"))),
-    el("p", { class: "hint after" }, t("En attendant, les adresses habituelles marchent.", "Meanwhile, the usual addresses work.")), undoHttps()];
+    const [name, why, todo] = STUCK[now.why](now);
+    return [title, el("section", { class: "outcome problem" }, el("h2", {}, mark("failed"), name), el("p", {}, why), todo,
+      kept.on ? el("button", { type: "button", class: "small", id: "again-https", onclick: () => request({ what: "job", action: "names" }) }, t("Vérifier à nouveau", "Check again")) : command(inProject("./install.sh --https --check"))),
+    el("p", { class: "hint after" }, t("En attendant, les adresses habituelles marchent.", "Meanwhile, the usual addresses work.")), afterHttps(now)];
   }
   if (now.state === "on") {
-    return [title, ended("https", "names"), el("p", { class: "passed" }, mark("done"), t("Cadenas en place, renouvelé tout seul", "Padlock in place, renewed by itself")),
-      el("ul", { class: "found addresses" }, places(now.domain).map(([id, name]) => el("li", {}, el("span", {}, id === "dashboard" ? t("Tableau de bord", "Dashboard") : nameOf(id)), outside(`https://${name}`, name)))),
+    const late = now.until * 1000 - Date.now() < 20 * 86400e3;
+    if (tried === null) tryFromHere(now.home);
+    return [title, kept.job?.finished >= now.since && ended("https", "names"),
+      late ? el("section", { class: "outcome problem" }, el("h2", {}, mark("failed"), t("Le certificat n'est plus renouvelé", "The certificate is no longer renewed")),
+        el("p", {}, t(`Il s'arrête le ${moment(now.until)}. La clé de ${PROVIDERS[now.provider].name} n'est sans doute plus bonne : change-la.`, `It stops on ${moment(now.until)}. The key of ${PROVIDERS[now.provider].name} is probably no longer good: change it.`)), el("div", { class: "actions" }, newKey(now)))
+        : el("p", { class: "passed" }, mark("done"), t("Cadenas en place, renouvelé tout seul", "Padlock in place, renewed by itself")),
+      tried === false && el("section", { class: "outcome problem", role: "status" }, el("h2", {}, mark("failed"), t("Pas depuis cet appareil", "Not from this device")),
+        el("p", {}, t("Le serveur ouvre bien ces adresses, mais pas l'appareil que tu utilises. Sa box ou son DNS bloque sans doute le nom.", "The server opens these addresses, but the device you are using does not. Its router or its DNS probably blocks the name.")), onTheRouter(now.domain),
+        el("button", { type: "button", class: "small", id: "try-here", onclick: () => tryFromHere(now.home) }, t("Réessayer", "Try again"))),
+      el("ul", { class: "found addresses" }, Object.entries(now.names).map(([id, name]) => el("li", {}, el("span", {}, placeOf(id)), outside(`https://${name}`, name)))),
       el("p", { class: "note" }, el("b", {}, t("À savoir : ", "Good to know: ")), t(`Dans ta box, réserve l'adresse ${info.lan_ip} pour cet ordinateur. Si elle change, ces noms ne mènent plus nulle part.`, `In your router, reserve the address ${info.lan_ip} for this computer. If it changes, these names lead nowhere.`)),
-      undoHttps()];
+      afterHttps(now)];
   }
-  if (part === "go") return domainForm();
-  return [title, el("p", { class: "lead" }, CARDS.https.what()), ended("https", "unhttps"), facts("https"), twoWays("#https-go", "#https-guide")];
+  return [title, el("p", { class: "lead" }, CARDS.https.what()), ended("https", "unhttps"), facts("https"), twoWays("#https-go", "#https-guide", "./install.sh --https")];
 }
 
-const undoHttps = () => el("section", { class: "part folds" }, fold("undo-https", t("Retirer le nom et le HTTPS", "Remove the name and HTTPS"),
-  el("button", { type: "button", class: "small", onclick: () => confirm({ title: t("Retirer le nom et le HTTPS ?", "Remove the name and HTTPS?"), password: true, go: t("Retirer", "Remove"), body: { what: "job", action: "unhttps" },
-    text: t("Traefik, le certificat et le jeton sont effacés de cet ordinateur. Les adresses habituelles restent.", "Traefik, the certificate and the token are deleted from this computer. The usual addresses stay.") }) }, t("Retirer", "Remove"))));
+const newKey = (now) => (kept.on ? el("a", { class: "back", href: "#https-go", onclick: () => Object.assign(draft, { provider: now.provider, name: now.domain, secrets: {} }) }, t("Changer la clé", "Change the key")) : command(inProject("./install.sh --https")));
+const afterHttps = (now) => el("section", { class: "part folds" },
+  fold("key-https", t("Changer la clé du fournisseur", "Change the key of the provider"), el("p", {}, t("À faire avant qu'elle se termine, ou si tu l'as supprimée chez lui.", "To do before it ends, or if you deleted it there.")), newKey(now)),
+  undoHttps());
+const undoHttps = () => fold("undo-https", t("Retirer le nom et le HTTPS", "Remove the name and HTTPS"),
+  !kept.on ? command(inProject("./install.sh --no-https")) : el("button", { type: "button", class: "small", onclick: () => confirm({ title: t("Retirer le nom et le HTTPS ?", "Remove the name and HTTPS?"), password: true, go: t("Retirer", "Remove"), body: { what: "job", action: "unhttps" },
+    text: t("Traefik, le certificat et le jeton sont effacés de cet ordinateur. Les adresses habituelles restent.", "Traefik, the certificate and the token are deleted from this computer. The usual addresses stay.") }) }, t("Retirer", "Remove")));
 
 /* ---- Guide me: one step at a time, checked for real ---- */
 

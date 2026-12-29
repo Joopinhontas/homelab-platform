@@ -5,7 +5,7 @@ set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 RETENTION_DAYS="${RETENTION_DAYS:-14}"
-VOLUMES=(arr-stack_prometheus_data arr-stack_loki_data traefik_acme)
+VOLUMES=(arr-stack_prometheus_data arr-stack_loki_data)
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 
 mkdir -p "$BACKUP_DIR"

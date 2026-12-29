@@ -1,47 +1,48 @@
 # Architecture
 
 ```
-                         Internet
-                            │
-                            ▼
-                    ┌───────────────┐
-                    │   Traefik     │  :80 / :443
-                    │ (reverse proxy│  auto Let's Encrypt
-                    │  + routing)   │  via Docker labels
-                    └───────┬───────┘
-                            │  docker network: edge
-              ┌─────────────┼─────────────┐
-              ▼             ▼             ▼
-         (your apps)   Grafana :3000  (future services,
-        labelled for                  just add labels)
-        Traefik
-
-                    docker network: monitoring (no way out)
-              ┌─────────────┬─────────────┬──────────────┐
-              ▼             ▼             ▼              ▼
-         Prometheus      Loki          Alloy        node-exporter
-         (metrics,     (log store)  (log shipper)   (host metrics, and
-          alerts)                        │           what the keeper
-                                         ▼           measures per app)
-                                   docker-reader
-                                   (read-only filter in
-                                    front of the socket)
+   a device at home
+        │
+        ├── http://192.168.x.x:8096, :5055 ...   always works
+        │
+        └── https://jellyfin.your-name           only with --https
+                  │
+                  ▼
+          ┌───────────────┐   apps.yml: which name goes to which app
+          │    Traefik    │   certificate proven by a line in your DNS
+          │  :443, (:80)  │   no Docker socket, no admin page
+          └───────┬───────┘
+                  │  docker network: arr-stack_default
+      ┌───────────┼───────────┬──────────────┐
+      ▼           ▼           ▼              ▼
+   dashboard   Jellyfin,   Radarr,        Grafana :3000
+      │        Seerr ...   Sonarr ...        │  only with --monitoring
+      │ small files                          │
+      ▼                                      │  docker network: monitoring
+    keeper ── Docker socket                  │  (no way out)
+      │                       ┌──────────────┼─────────────┐
+      ▼                       ▼              ▼             ▼
+   one job at a time,     Prometheus       Loki          Alloy
+   removed at the end     (metrics,      (log store)   (log shipper)
+                           alerts)                         │
+                              ▲                            ▼
+                              │                      docker-reader
+                        node-exporter,               (read-only filter in
+                        and what the keeper           front of the socket)
+                        measures per app
 ```
 
-Two layers, on purpose:
+Three layers, on purpose:
 
-- **`terraform/`** provisions the stuff that rarely changes: the edge
-  network, Traefik, watchtower. Run once per host, re-applied only when the
-  base layer changes.
-- **`docker-compose.monitoring.yml`** is added to the media stack by
-  `./install.sh --monitoring`, and removed by `--no-monitoring`. Neither
-  restarts an app.
+- **`docker-compose.yml`** is the media stack. It stands on its own.
+- **`docker-compose.monitoring.yml`** is added by `./install.sh --monitoring`
+  and removed by `--no-monitoring`. Neither restarts an app.
+- **`terraform/`** is one container, Traefik, added by `./install.sh --https`
+  and removed by `--no-https`. The apps do not know that it exists: no label,
+  no restart. Its state is in `state/terraform` and holds no secret.
 
-Admin surfaces (Traefik dashboard, Grafana, Portainer if you add it) are
-never bound to `0.0.0.0`. Bind them to your LAN/VPN interface, put them
-behind Traefik with an auth middleware, or both: the compose files in this
-repo default to localhost-friendly ports for testing, tighten them before
-you expose the host.
+Grafana is the only part of the monitoring with a published port. Traefik has
+no admin page at all, and Portainer, if you add it, asks for your usual login.
 
 ## Why Terraform manages Docker resources instead of a cloud account
 

@@ -1,91 +1,102 @@
-resource "docker_network" "edge" {
-  name = "edge"
-}
-
-resource "docker_volume" "traefik_acme" {
-  name = "traefik_acme"
-}
+# One container: Traefik. It answers on https://app.your-name and hands each
+# visit to the right app. Nothing else of the stack is managed here.
+#
+# It cannot talk to Docker. The list of the apps is in state/traefik/apps.yml.
 
 resource "docker_image" "traefik" {
-  name = "traefik:v3.1"
+  name         = var.traefik_image
+  keep_locally = true
 }
 
 resource "docker_container" "traefik" {
   name    = "traefik"
   image   = docker_image.traefik.image_id
   restart = "unless-stopped"
+  user    = var.user
 
+  # No right that it does not need.
+  read_only     = true
+  security_opts = ["no-new-privileges:true"]
+  capabilities {
+    drop = ["ALL"]
+  }
+
+  labels {
+    label = "arr-stack"
+    value = "https"
+  }
+
+  # The network of the apps, made by Docker Compose.
   networks_advanced {
-    name = docker_network.edge.name
+    name = "arr-stack_default"
   }
 
   ports {
-    internal = 80
-    external = 80
+    internal = 8443
+    external = 443
   }
 
   dynamic "ports" {
-    for_each = var.enable_tls ? [443] : []
+    for_each = var.redirect_http ? [80] : []
     content {
-      internal = 443
-      external = 443
+      internal = 8080
+      external = 80
     }
   }
 
-  ports {
-    internal = 8080
-    external = 8081
-  }
-
+  # Which name goes to which app.
   volumes {
-    host_path      = "/var/run/docker.sock"
-    container_path = "/var/run/docker.sock"
+    host_path      = "${var.project_dir}/state/traefik"
+    container_path = "/etc/traefik/apps"
     read_only      = true
   }
 
+  # The certificate, and the key that goes with it.
   volumes {
-    volume_name    = docker_volume.traefik_acme.name
-    container_path = "/letsencrypt"
+    host_path      = "${var.project_dir}/state/certificates"
+    container_path = "/certificates"
   }
+
+  # The keys of your DNS provider, one per file.
+  volumes {
+    host_path      = "${var.project_dir}/state/secrets/dns"
+    container_path = "/run/dns"
+    read_only      = true
+  }
+
+  env = concat(
+    ["TZ=${var.timezone}"],
+    [for name in var.secret_names : "${name}_FILE=/run/dns/${name}"],
+    var.dns_provider == "ovh" ? ["OVH_ENDPOINT=ovh-eu"] : [],
+  )
 
   command = concat(
     [
-      "--api.insecure=true",
-      "--providers.docker=true",
-      "--providers.docker.exposedbydefault=false",
-      "--providers.docker.network=edge",
-      "--entrypoints.web.address=:80",
+      "--global.checknewversion=false",
+      "--global.sendanonymoususage=false",
+      "--log.level=INFO",
+      "--providers.file.directory=/etc/traefik/apps",
+
+      # https://, with one certificate for every name in front of yours.
+      "--entrypoints.websecure.address=:8443",
+      "--entrypoints.websecure.http.tls.certresolver=home",
+      "--entrypoints.websecure.http.tls.domains[0].main=*.${var.domain}",
+
+      # The name is proven by a line in your DNS: nothing to open on the router.
+      "--certificatesresolvers.home.acme.caserver=${var.acme_server}",
+      "--certificatesresolvers.home.acme.storage=/certificates/acme.json",
+      "--certificatesresolvers.home.acme.dnschallenge.provider=${var.dns_provider}",
+      "--certificatesresolvers.home.acme.dnschallenge.resolvers=1.1.1.1:53,9.9.9.9:53",
     ],
-    var.enable_tls ? [
-      "--entrypoints.websecure.address=:443",
-      "--certificatesresolvers.le.acme.email=${var.acme_email}",
-      "--certificatesresolvers.le.acme.storage=/letsencrypt/acme.json",
-      "--certificatesresolvers.le.acme.httpchallenge.entrypoint=web",
-    ] : []
+    var.redirect_http ? [
+      "--entrypoints.web.address=:8080",
+      "--entrypoints.web.http.redirections.entrypoint.to=:443",
+      "--entrypoints.web.http.redirections.entrypoint.scheme=https",
+    ] : [],
   )
-}
 
-resource "docker_image" "watchtower" {
-  name = "containrrr/watchtower:latest"
-}
-
-resource "docker_container" "watchtower" {
-  name    = "watchtower"
-  image   = docker_image.watchtower.image_id
-  restart = "unless-stopped"
-
-  volumes {
-    host_path      = "/var/run/docker.sock"
-    container_path = "/var/run/docker.sock"
-    read_only      = true
+  log_opts = {
+    max-size = "10m"
+    max-file = "3"
   }
-
-  env = [
-    "WATCHTOWER_CLEANUP=true",
-    "WATCHTOWER_POLL_INTERVAL=${var.watchtower_poll_interval}",
-    "WATCHTOWER_INCLUDE_RESTARTING=true",
-    # watchtower's bundled docker client defaults to an old API version and
-    # fails against recent dockerd unless pinned explicitly.
-    "DOCKER_API_VERSION=1.44",
-  ]
 }

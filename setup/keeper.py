@@ -14,6 +14,7 @@ import time
 
 import checkup
 import clock
+import https
 import jobs
 import lessons
 import monitoring
@@ -170,7 +171,11 @@ class Keeper:
             if data.get("idle"):
                 self.wait({"action": action, "options": options})
             else:
-                self.start(action, options)
+                try:
+                    self.start(action, options)
+                except (StepError, EngineError):
+                    https.forget_new()
+                    raise
         else:
             raise ValueError("what")
         self.show()
@@ -200,6 +205,8 @@ class Keeper:
             return {"flaws": data.get("flaws") is True}
         if action == "unmonitoring":
             return {"keep": data.get("keep") is not False}
+        if action == "https":
+            return https.accept(data)  # the keys go to their files, not to the job
         if action in upkeep.TASKS:
             line = self.plan[action]
             return {"go": data.get("go") is True, "search": data.get("search") is True, "limits": line["limits"]}

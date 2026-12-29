@@ -28,6 +28,7 @@ JOB=""
 JOB_NAME=""
 GO=0
 FLAWS=0
+HTTPS_PART=""
 
 # The settings live in .env. A variable of the same name set in this terminal
 # would silently win over it, so forget them.
@@ -77,6 +78,11 @@ To go further (the same as in the dashboard):
                   your password back in Grafana
   --no-monitoring remove them. The measurements are kept: add --delete to
                   delete them too
+  --https         a name and a padlock for every app, at home only. Run it again
+                  with the same name to change its key.
+                  --https --token only stores the key and prepares the files, to
+                  run Terraform yourself; --https --check looks at the name again
+  --no-https      remove them. The usual addresses never stop working
 
 Variables read by --yes:
   ARR_USERNAME, ARR_PASSWORD   login used for every app (required)
@@ -91,6 +97,12 @@ Variables read by --yes:
   ARR_TOOLS                    optional apps, separated by commas
                                (default: bazarr,recyclarr,unpackerr,flaresolverr,keeper)
 
+Variables read by --https --yes:
+  ARR_DNS                      duckdns, cloudflare, gandi or ovh
+  ARR_DOMAIN                   for example myhome.duckdns.org
+  ARR_DNS_TOKEN                its token. For ovh: ARR_DNS_KEY, ARR_DNS_SECRET
+                               and ARR_DNS_CONSUMER
+
 A VPN is strongly advised. Without ARR_VPN_KEY, your internet address is
 visible to everyone who shares the same file.
 
@@ -101,6 +113,9 @@ TEXT
 }
 
 detect_language() {
+  [ -n "$UI_LANG" ] && return
+  # Once installed, the terminal speaks the language that you chose.
+  if [ -n "$JOB" ]; then UI_LANG="$(saved SETUP_LANG)"; fi
   [ -n "$UI_LANG" ] && return
   case "${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}" in fr*) UI_LANG=fr ;; *) UI_LANG=en ;; esac
 }
@@ -1020,6 +1035,49 @@ run_monitoring() {
   printf '\n  http://%s:%s\n\n' "$(lan_address)" "$(saved GRAFANA_PORT)"
 }
 
+# ---- Domain name and HTTPS ----
+
+secret() { # secret VARIABLE "question": nothing is shown while you type
+  local typed=""
+  while [ -z "$typed" ]; do
+    printf '%s : ' "$2"
+    read -rs typed || die "Réponse manquante." "Missing answer."
+    printf '\n'
+  done
+  printf -v "$1" '%s' "$typed"
+}
+
+run_https() {
+  local provider="${ARR_DNS:-}" name="${ARR_DOMAIN:-}" token="${ARR_DNS_TOKEN:-}" key="${ARR_DNS_KEY:-}" secret="${ARR_DNS_SECRET:-}" consumer="${ARR_DNS_CONSUMER:-}" options
+  if [ "$HTTPS_PART" = check ]; then job names; return; fi
+  if [ "$YES" = 0 ]; then
+    if [ -z "$provider" ]; then
+      say "D'où vient ton nom ? duckdns (gratuit), cloudflare, gandi ou ovh. Les droits à donner à la clé
+sont listés dans le tableau de bord, page Aller plus loin, et dans docs/platform.fr.md." \
+        "Where does your name come from? duckdns (free), cloudflare, gandi or ovh. The rights that the key needs
+are listed in the dashboard, Go further page, and in docs/platform.md."
+      ask provider "$(say Fournisseur Provider)" duckdns
+    fi
+    [ -n "$name" ] || ask name "$(say "Ton nom" "Your name")" "$(say mamaison.duckdns.org myhome.duckdns.org)"
+    say "Colle ce que ton fournisseur t'a donné. Rien ne s'affiche." "Paste what your provider gave you. Nothing is shown."
+    if [ "$provider" = ovh ]; then
+      [ -n "$key" ] || secret key "Application key"
+      [ -n "$secret" ] || secret secret "Application secret"
+      [ -n "$consumer" ] || secret consumer "Consumer key"
+    else
+      [ -n "$token" ] || secret token Token
+    fi
+  fi
+  # Through a pipe, to a container without network that lives for this only.
+  options="$(printf '%s\n' "lang=$UI_LANG" "provider=$provider" "domain=$name" "token=$token" "key=$key" "secret=$secret" "consumer=$consumer" |
+    $DOCKER run --rm -i --user "$OWNER" --read-only --cap-drop ALL --security-opt no-new-privileges --network none \
+      -e PYTHONDONTWRITEBYTECODE=1 -e "PROJECT_DIR=$ROOT" -v "$ROOT/setup:$ROOT/setup:ro" -v "$ROOT/state:$ROOT/state" \
+      "$IMAGE" python "$ROOT/setup/https.py")" || exit 1
+  token="" key="" secret="" consumer=""
+  if [ "$HTTPS_PART" = token ]; then options="${options%\}}, \"prepare\": true}"; fi
+  job https "$options"
+}
+
 run_job() {
   [ -f "$ROOT/.env" ] || die "La stack n'est pas encore installée." "The stack is not installed yet."
   case "$JOB" in
@@ -1043,6 +1101,8 @@ run_job() {
     undo) job undo ;;
     checkup) run_checkup ;;
     monitoring) run_monitoring ;;
+    https) run_https ;;
+    no-https) job unhttps ;;
     no-monitoring)
       if [ "$GO" = 1 ]; then
         confirm "Retirer la surveillance et effacer ses mesures ?" "Remove monitoring and delete its measurements?" || exit 1
@@ -1077,7 +1137,8 @@ while [ $# -gt 0 ]; do
       case "${1:-}" in fr | en) UI_LANG="$1" ;; *) usage >&2; exit 2 ;; esac
       ;;
     --update) JOB=update ;;
-    --undo | --checkup | --monitoring | --no-monitoring) JOB="${1#--}" ;;
+    --undo | --checkup | --monitoring | --no-monitoring | --https | --no-https) JOB="${1#--}" ;;
+    --token | --check) HTTPS_PART="${1#--}" ;;
     --flaws) FLAWS=1 ;;
     --restore | --task)
       JOB="${1#--}"

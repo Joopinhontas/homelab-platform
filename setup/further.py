@@ -4,6 +4,7 @@ to Docker: everything here was written by the keeper or by a job."""
 import re
 import time
 
+import https
 import monitoring
 import store
 
@@ -28,5 +29,5 @@ def shown(project):
         "protect": {"state": "off", "sample": {"fr": "", "en": ""}, "done": []},
         "monitoring": {**now, "kept": (store.load("shown/measurements.json") or {}).get("kept") is True, "read": time.time() - last.get("when", 0) < 300, "panels": monitoring.PANELS, "alerts": [
             {**text, "calm": None if name not in alerts or alerts[name] is None else not alerts[name]} for name, text in monitoring.ALERTS.items()]},
-        "https": {"state": "off", "domain": ""},
+        "https": https.now() or {"state": "off", "domain": ""},
     }

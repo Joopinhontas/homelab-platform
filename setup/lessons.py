@@ -8,10 +8,12 @@ import os
 from types import SimpleNamespace
 
 import checkup
+import dns
+import https
 import monitoring
 import store
 from engine import EngineError
-from stack import ApiError
+from stack import ApiError, StepError
 from store import both
 
 
@@ -63,9 +65,62 @@ def _ask(engine, env):
     return both(f"Vu d'ici : {value:.0f} %. Tu dois lire à peu près la même chose.", f"Seen from here: {value:.0f}%. You should read about the same.")
 
 
+def _record():
+    record = store.load("private/https.json")
+    if not record or not os.path.isdir(https.KEYS):
+        raise NotYet("La clé n'est pas encore rangée. Lance la commande.", "The key is not stored yet. Run the command.")
+    return record
+
+
+def _token(engine, env):
+    record = _record()
+    for folder, _, files in os.walk(https.KEYS):
+        if any(os.stat(path).st_mode & 0o077 for path in (folder, *(os.path.join(folder, name) for name in files))):
+            raise NotYet("D'autres comptes peuvent lire ta clé.", "Other accounts can read your key.")
+    return both(f"Vu d'ici : la clé de {record['domain']} est rangée, fermée aux autres comptes.",
+                f"Seen from here: the key of {record['domain']} is stored, closed to the other accounts.")
+
+
+def _name(engine, env):
+    record, address = _record(), env.get("LAN_IP", "")
+    whole = f"{https.first_name(env)}.{record['domain']}"
+    found = dns.seen(whole)
+    if address not in found:
+        now = ", ".join(found) or "rien"
+        raise NotYet(f"{whole} mène à : {now}. Il doit mener à {address}. Un changement met parfois quelques minutes.",
+                     f"{whole} leads to: {', '.join(found) or 'nothing'}. It must lead to {address}. A change can take a few minutes.")
+    return both(f"Vu d'Internet : {whole} mène à {address}.", f"Seen from the internet: {whole} leads to {address}.")
+
+
+def _plan(engine, env):
+    _record()
+    if not os.path.isdir(os.path.join(https.FOLDER, ".terraform")):
+        raise NotYet("Terraform n'est pas encore prêt. Lance la deuxième commande.", "Terraform is not ready yet. Run the second command.")
+    return both("Vu d'ici : Terraform est prêt.", "Seen from here: Terraform is ready.")
+
+
+def _apply(engine, env):
+    record = _record()
+    if not https.ours(engine.container("traefik")) or not engine.running("traefik"):
+        raise NotYet("Traefik ne tourne pas encore.", "Traefik is not running yet.")
+    if not https.arrived(record["domain"]):
+        why = https.refusal(engine)
+        if why:
+            raise NotYet(f"{why.fr} Pour réessayer : docker restart traefik", f"{why.en} To try again: docker restart traefik")
+        raise NotYet("Le certificat n'est pas encore arrivé. Attends quelques minutes.", "The certificate is not there yet. Wait a few minutes.")
+    whole = f"{https.first_name(env)}.{record['domain']}"
+    until, why = https.end_of(whole), https.there(whole, env.get("LAN_IP", ""))
+    https.settle(env, record, until, why)
+    if why:
+        return both("Le certificat est là, mais le nom ne mène pas encore ici. Termine : la page te dit quoi faire.",
+                    "The certificate is there, but the name does not lead here yet. Finish: the page tells you what to do.")
+    return both(f"Vu d'ici : https://{whole} répond, avec un vrai certificat.", f"Seen from here: https://{whole} answers, with a real certificate.")
+
+
 STEPS = {
     "checkup": {"ssh": _ssh, "ports": _ports, "files": _files},
     "monitoring": {"read": lambda engine, env: None, "start": _start, "ask": _ask},
+    "https": {"token": _token, "name": _name, "plan": _plan, "apply": _apply},
 }
 
 
@@ -80,7 +135,7 @@ def verify(engine, env, card, step):
         mine["seen"][step] = look(engine, env)
         if step not in mine["done"]:
             mine["done"].append(step)
-    except NotYet as error:
+    except (NotYet, StepError) as error:
         mine["problems"] = [both(error.fr, error.en)]
     except (EngineError, OSError) as error:
         mine["problems"] = [both(f"Impossible de vérifier : {error}", f"Could not check: {error}")]

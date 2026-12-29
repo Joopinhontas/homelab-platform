@@ -48,6 +48,21 @@ The dashboard then shows the commands to type yourself.
   port. No container is privileged.
 - Before a log line is stored, what looks like a key is replaced by `***`.
 
+### Names and padlock (HTTPS)
+
+- Nothing is opened on the router. The name leads to an address of your home
+  network, and the certificate is proven by a line in your DNS. Anyone can read
+  that line, and so learn that private address: it leads nowhere from outside.
+- The key of your DNS provider can change the names of your domain. It is in
+  `state/secrets/dns`, readable by your account only. Traefik and the jobs read
+  it there. It is not in Terraform, its state, the logs or the backups.
+- Give it only the rights listed in `docs/platform.md`.
+- Traefik has no Docker socket, no admin page, no right of the system and a
+  read-only disk. It only knows the apps written in `state/traefik/apps.yml`.
+- The names of your apps are not in the public list of certificates: a single
+  `*.your-name` covers them all.
+- The usual addresses, without padlock, keep working.
+
 ### Updates of this project
 
 - The address of the releases is written in the code. No setting changes it.
@@ -85,8 +100,7 @@ This is the checklist I actually run through before exposing any of this to
 the internet. Adapt it to your own host.
 
 - [ ] No service bound to `0.0.0.0` unless it's meant to be public. Admin
-      UIs (Traefik dashboard, Grafana, Portainer) go on a LAN/VPN-only bind
-      address.
+      UIs (Grafana, Portainer) go on a LAN/VPN-only bind address.
 - [ ] Reverse proxy is the only thing touching ports 80/443. Everything else
       sits on an internal Docker network and gets reached through it.
 - [ ] `PasswordAuthentication no` and `PermitRootLogin no` in

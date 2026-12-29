@@ -45,6 +45,13 @@ def drop(name):
         pass
 
 
+def unlearn(card):
+    """The guided steps of something that was removed start again from the first."""
+    guide = load("shown/guide.json")
+    if guide and guide.pop(card, None):
+        save("shown/guide.json", guide)
+
+
 def both(fr, en):
     return {"fr": fr, "en": en}
 
