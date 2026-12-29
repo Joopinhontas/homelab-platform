@@ -1,7 +1,7 @@
 "use strict";
 
-/* The dashboard: home, upkeep, tools, and what there is to learn.
-   Needs common.js, words.js, map.js, guides.js and upkeep.js. */
+/* The dashboard: home, upkeep, tools, what there is to learn, and going further.
+   Needs common.js, words.js, map.js, guides.js, upkeep.js, steps.js and advanced.js. */
 
 const screen = $("screen");
 let info = null; // ports and addresses, open to the house
@@ -261,6 +261,7 @@ const place = () => location.hash.slice(1) || "home";
 const DOORS = {
   sheet: () => [t("Aide-mémoire", "Cheat sheet"), t("Il contient tes clés. Connecte-toi avec l'identifiant choisi à l'installation.", "It holds your keys. Sign in with the username chosen during the installation.")],
   upkeep: () => [t("Entretien", "Upkeep"), t("Connecte-toi avec l'identifiant choisi à l'installation.", "Sign in with the username chosen during the installation.")],
+  more: () => [t("Aller plus loin", "Go further"), t("Connecte-toi avec l'identifiant choisi à l'installation.", "Sign in with the username chosen during the installation.")],
   tools: () => [t("Outils", "Tools"), t("Connecte-toi avec l'identifiant choisi à l'installation.", "Sign in with the username chosen during the installation.")],
 };
 
@@ -273,7 +274,7 @@ async function ready(view) {
     }
     return Boolean(sheet);
   }
-  if (view === "upkeep" || view === "tools") {
+  if (["upkeep", "tools", "more"].includes(view)) {
     if (!kept) {
       const answer = await ask("/api/keeper").catch(() => ({ code: 0 }));
       if (answer.code === 200) kept = answer.data;
@@ -288,15 +289,16 @@ async function draw(quiet = false) {
   const repair = at === "repair";
   if (repair) at = "upkeep";
   const page = GUIDES.find((item) => item.id === at);
-  const view = page ? "learn" : ["upkeep", "tools", "learn", "sheet"].includes(at) ? at : "home";
+  const further = advancedAt(at);
+  const view = page ? "learn" : further ? "more" : ["upkeep", "tools", "learn", "sheet"].includes(at) ? at : "home";
   const open = await ready(view);
   if (place() !== at && !repair) return;
   // The dashboard is updated too: its work stays visible while it comes back.
   const running = !open && view !== "sheet" && info.job?.state === "running" && info.job.steps.length > 0;
   const content = page ? guide(page) : view === "learn" ? learn() : view === "home" ? home()
     : running ? [el("h1", {}, t("Je m'en occupe", "Working on it")), progress(info.job)]
-      : !open ? signIn(...DOORS[view]()) : view === "sheet" ? cheatSheet() : view === "tools" ? toolbox() : upkeep();
-  const names = { home: t("Accueil", "Home"), upkeep: t("Entretien", "Upkeep"), tools: t("Outils", "Tools"), learn: t("Apprendre", "Learn") };
+      : !open ? signIn(...DOORS[view]()) : view === "sheet" ? cheatSheet() : view === "tools" ? toolbox() : further ? advanced(further) : upkeep();
+  const names = { home: t("Accueil", "Home"), upkeep: t("Entretien", "Upkeep"), tools: t("Outils", "Tools"), learn: t("Apprendre", "Learn"), more: t("Aller plus loin", "Go further") };
   document.documentElement.lang = lang;
   document.title = `${page ? page[lang].title : names[view] || t("Aide-mémoire", "Cheat sheet")} · Media stack`;
   document.querySelectorAll("[data-lang]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.lang === lang)));

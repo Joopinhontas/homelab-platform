@@ -1,0 +1,364 @@
+"use strict";
+
+/* Go further: four optional cards, for those who want them. Nothing here is
+   needed to watch a movie. What is shown comes from the keeper (kept.more).
+   Protecting the server is never started from a page: only explained. */
+
+const more = () => kept.more;
+
+const CARDS = {
+  checkup: {
+    name: () => t("Bilan de sécurité", "Security checkup"),
+    what: () => t("Il dit ce qui va et ce qui est à améliorer, le plus important d'abord.", "It says what is fine and what to improve, the most important first."),
+    changes: () => t("Rien. Il lit des réglages, il n'en modifie aucun.", "Nothing. It reads settings and changes none."),
+    risk: () => t("Aucun.", "None."),
+    undo: () => t("Rien à annuler.", "Nothing to undo."),
+  },
+  protect: {
+    name: () => t("Protéger le serveur", "Protect the server"),
+    what: () => t("Ferme les portes inutiles et installe les correctifs de sécurité tout seul.", "Closes the doors you do not need and installs security fixes by itself."),
+    changes: () => [
+      t("{?ssh|SSH} n'accepte plus que ta {?key|clé}, et bloque ceux qui insistent.", "{?ssh|SSH} only accepts your {?key|key}, and blocks those who keep trying."),
+      t("Un {?firewall|pare-feu} arrête ce qui vient d'Internet. Ta maison garde l'accès aux applications.", "A {?firewall|firewall} stops what comes from the internet. Your home keeps access to the apps."),
+      t("Les correctifs de sécurité s'installent la nuit.", "Security fixes are installed at night."),
+    ],
+    risk: () => t("Te fermer la porte à toi-même. Pour l'éviter, tout revient comme avant si tu ne confirmes pas en 10 minutes.", "Locking yourself out. To avoid it, everything goes back to before if you do not confirm within 10 minutes."),
+    undo: () => t("Une commande remet les réglages d'avant, même des mois plus tard.", "One command brings the earlier settings back, even months later."),
+  },
+  monitoring: {
+    name: () => t("Surveillance", "Monitoring"),
+    what: () => t("Des courbes pour le disque, la mémoire et chaque application, et une alerte quand ça ne va pas.", "Charts for the disk, the memory and each app, and an alert when something is wrong."),
+    changes: () => t("Ajoute Grafana, la page des courbes, et les services qui mesurent. Seule Grafana s'ouvre, avec ton mot de passe.", "Adds Grafana, the page with the charts, and the services that measure. Only Grafana can be opened, with your password."),
+    risk: () => t("Faible. Elle prend un peu de mémoire et de disque.", "Low. It takes some memory and disk."),
+    undo: () => t("Un bouton la retire. Tu choisis de garder ou d'effacer les mesures.", "One button removes it. You choose to keep or delete the measurements."),
+  },
+  https: {
+    name: () => t("Nom de domaine et HTTPS", "Domain name and HTTPS"),
+    what: () => t("Des adresses simples avec le cadenas, comme jellyfin.mamaison.fr, à la place des chiffres.", "Simple addresses with the padlock, like jellyfin.myhome.com, instead of numbers."),
+    changes: () => [
+      t("Ajoute Traefik, un {?proxy|aiguilleur} : il reçoit les visites et les envoie à la bonne application.", "Adds Traefik, a {?proxy|reverse proxy}: it receives the visits and sends them to the right app."),
+      t("Rien ne s'ouvre sur ta box. Ces adresses marchent à la maison.", "Nothing is opened on your router. These addresses work at home."),
+    ],
+    risk: () => t("Faible. Les adresses actuelles marchent toujours. Le nom devient public, mais il ne mène nulle part depuis Internet.", "Low. The current addresses still work. The name becomes public, but leads nowhere from the internet."),
+    undo: () => t("Un bouton retire tout. Les adresses actuelles n'ont pas bougé.", "One button removes everything. The current addresses did not move."),
+  },
+};
+
+const STATES = {
+  off: () => ["waiting", t("pas fait", "not done")],
+  on: () => ["done", t("en place", "in place")],
+  waiting: () => ["running", t("à confirmer", "to confirm")],
+  back: () => ["failed", t("remis comme avant", "put back as before")],
+  blocked: () => ["failed", t("à finir", "to finish")],
+  no: () => ["failed", t("pas pour cet ordinateur", "not for this computer")],
+};
+const stateOf = (id) => {
+  if (id === "checkup") {
+    const last = more().checkup;
+    if (!last) return ["waiting", t("jamais fait", "never done")];
+    return last.improve.length ? ["failed", t(`${last.improve.length} à améliorer`, `${last.improve.length} to improve`)] : ["done", t("tout va bien", "all is well")];
+  }
+  return STATES[id === "protect" && !more().system.supported ? "no" : more()[id].state]();
+};
+
+/* Which card and which part a page address names: "https-guide", "protect-go"... */
+function advancedAt(at) {
+  if (at === "more") return { card: null };
+  const [card, part = ""] = at.split("-");
+  return CARDS[card] && ["", "go", "guide"].includes(part) ? { card, part } : null;
+}
+
+const lines = (value) => [value].flat().map((line) => el("p", {}, tell(line)));
+const crumb = (href, label) => el("p", { class: "crumb" }, el("a", { href }, label));
+const home_ = () => crumb("#more", t("Aller plus loin", "Go further"));
+
+function facts(id) {
+  const card = CARDS[id], time = more().times?.[id];
+  return el("dl", { class: "facts" },
+    el("dt", {}, t("Ce que ça change", "What it changes")), el("dd", {}, lines(card.changes())),
+    el("dt", {}, t("Risque", "Risk")), el("dd", {}, lines(card.risk())),
+    time && [el("dt", {}, t("Durée", "Time")), el("dd", {}, lines(both(time)))],
+    el("dt", {}, t("Revenir en arrière", "Going back")), el("dd", {}, lines(card.undo())));
+}
+
+/* The same choice as during the installation. */
+const twoWays = (go, guide) => el("div", { class: "actions ways" },
+  typeof go === "string" ? el("a", { class: "go", href: go }, t("Fais-le pour moi", "Do it for me")) : el("button", { type: "button", class: "go", id: "do-it", onclick: go }, t("Fais-le pour moi", "Do it for me")),
+  el("a", { class: "back", href: guide }, t("Guide-moi, je veux apprendre", "Guide me, I want to learn")));
+
+/* ---- The four cards ---- */
+
+function cards() {
+  return [
+    el("h1", {}, t("Aller plus loin", "Go further")),
+    el("p", { class: "lead" }, t("Quatre options, quand tu veux. Ta médiathèque marche très bien sans.", "Four options, whenever you want. Your media library works fine without them.")),
+    el("ul", { class: "cards" }, Object.entries(CARDS).map(([id, card]) => el("li", {},
+      el("h2", {}, el("a", { href: `#${id}` }, card.name())),
+      el("p", {}, card.what()),
+      state(...stateOf(id))))),
+  ];
+}
+
+/* ---- 1. Checkup: reads, changes nothing ---- */
+
+const LEVELS = {
+  first: () => t("En premier", "First"), next: () => t("Ensuite", "Then"), maybe: () => t("Si tu veux", "If you like"),
+};
+const fixes = (id) => (id === "upkeep" ? t("Entretien", "Upkeep") : id === "vpn" ? t("Le guide du VPN", "The VPN guide") : CARDS[id].name());
+
+function checkup() {
+  const last = more().checkup;
+  const run = () => request({ what: "job", action: "checkup" });
+  if (!last) {
+    return [home_(), el("h1", {}, CARDS.checkup.name()), el("p", { class: "lead" }, CARDS.checkup.what()), facts("checkup"), twoWays(run, "#checkup-guide")];
+  }
+  const count = last.improve.length;
+  const point = (item) => el("li", { class: "point" },
+    el("div", {}, el("b", {}, both(item)), el("p", {}, tell(both(item.why))),
+      item.go && el("p", {}, el("a", { href: `#${item.go}` }, `${t("Corriger : ", "Fix it: ")}${fixes(item.go)}`))));
+  return [
+    home_(),
+    el("h1", {}, count === 0 ? t("Rien à améliorer", "Nothing to improve") : count === 1 ? t("Un point à améliorer", "One thing to improve") : t(`${count} points à améliorer`, `${count} things to improve`)),
+    el("p", { class: "lead" }, t(`${last.good.length} points vont bien. ${last.unknown.length} n'ont pas pu être vérifiés.`, `${last.good.length} things are fine. ${last.unknown.length} could not be checked.`)),
+    el("p", { class: "hint" }, t(`Bilan fait ${ago(last.when)}. Il n'a rien modifié.`, `Checkup done ${ago(last.when)}. It changed nothing.`)),
+    Object.keys(LEVELS).map((level) => {
+      const some = last.improve.filter((item) => item.level === level);
+      return some.length > 0 && el("section", { class: "part level" }, el("h2", {}, LEVELS[level]()), el("ul", { class: "points" }, some.map(point)));
+    }),
+    el("section", { class: "part level" }, el("h2", {}, t("Pas pu vérifier", "Could not check")),
+      el("ul", { class: "points" }, last.unknown.map((item) => el("li", { class: "point" }, el("div", {}, el("b", {}, both(item)), el("p", {}, tell(both(item.why))), item.run && command(item.run)))))),
+    el("section", { class: "part folds" },
+      fold("fine", t(`Ce qui va bien (${last.good.length})`, `What is fine (${last.good.length})`),
+        el("ul", { class: "points" }, last.good.map((item) => el("li", { class: "point fine" }, mark("done"), el("div", {}, el("b", {}, both(item)), el("p", {}, tell(both(item.why)))))))),
+      fold("how-checkup", t("Comment il regarde", "How it looks"),
+        el("p", {}, t("Un conteneur sans Internet lit les réglages, puis disparaît. Pour les failles, un second compare tes applications à une liste publique.", "A container without internet reads the settings, then goes away. For the flaws, a second one compares your apps with a public list.")))),
+    el("div", { class: "actions" }, el("button", { type: "button", class: "back", id: "again-checkup", onclick: run }, t("Refaire le bilan", "Run it again")), el("a", { class: "back", href: "#checkup-guide" }, t("Apprendre à le faire", "Learn to do it"))),
+  ];
+}
+
+/* ---- 2. Protect: this page explains, the terminal does ---- */
+
+const inProject = (text) => `cd "${more().project}" && ${text}`;
+const sshLine = (extra = "") => `ssh ${extra}${more().user}@${info.lan_ip}`;
+const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+const left = () => Math.max(0, Math.round(more().protect.until - Date.now() / 1000));
+setInterval(() => { const node = $("countdown"); if (node && kept?.more) node.textContent = clock(left()); }, 1000);
+
+function unsupported() {
+  const { name } = more().system;
+  return [
+    el("div", { class: "problem" }, el("b", {}, t("Pas pour cet ordinateur", "Not for this computer")),
+      el("p", {}, t(`Il tourne sous ${name}. Cette protection connaît seulement Debian et Ubuntu, et ne touche à rien ailleurs.`, `It runs ${name}. This protection only knows Debian and Ubuntu, and touches nothing elsewhere.`))),
+    el("section", { class: "part" }, el("h2", {}, t("Ce que tu peux faire", "What you can do")),
+      el("ul", { class: "plainlist" },
+        el("li", {}, t("Active les mises à jour automatiques de ton système.", "Turn on the automatic updates of your system.")),
+        el("li", {}, t("Garde son pare-feu allumé.", "Keep its firewall on.")),
+        el("li", {}, t("N'ouvre aucun port sur ta box.", "Open no port on your router."))),
+      el("p", {}, el("a", { href: "#checkup" }, t("Faire le bilan de sécurité", "Run the security checkup")))),
+  ];
+}
+
+function confirming() {
+  return el("section", { class: "outcome" },
+    el("h2", {}, t("Confirme que tu peux encore entrer", "Confirm that you can still get in")),
+    el("p", { class: "timer" }, el("span", { id: "countdown" }, clock(left())), " ", t("avant le retour en arrière", "before it all goes back")),
+    el("ol", { class: "todo" },
+      el("li", {}, el("p", {}, t("Garde le premier terminal ouvert.", "Keep the first terminal open."))),
+      el("li", {}, el("p", {}, t("Sur ton ordinateur, ouvre un NOUVEAU terminal et connecte-toi.", "On your own computer, open a NEW terminal and connect.")), command(sshLine())),
+      el("li", {}, el("p", {}, t("Dans ce nouveau terminal, confirme.", "In this new terminal, confirm.")), command(inProject("./install.sh --protect --confirm")))),
+    el("p", {}, t("Tu n'y arrives pas ? Ne fais rien. Tout revient comme avant, même si l'ordinateur redémarre.", "It does not work? Do nothing. Everything goes back to before, even if the computer restarts.")));
+}
+
+function protectedNow() {
+  const { done, when } = more().protect;
+  return [
+    el("p", { class: "passed" }, mark("done"), t("Serveur protégé", "Server protected")),
+    el("ul", { class: "points" }, done.map((item) => el("li", { class: "point fine" }, mark("done"), el("div", {}, el("b", {}, both(item)), el("p", {}, tell(both(item.why))))))),
+    el("p", { class: "hint after" }, t(`En place depuis ${moment(when)}.`, `In place since ${moment(when)}.`)),
+    el("section", { class: "part folds" },
+      fold("undo-protect", t("Revenir en arrière", "Go back"), el("p", {}, t("Cette commande remet les réglages d'avant.", "This command brings the earlier settings back.")), command(inProject("./install.sh --protect --undo"))),
+      fold("not-protect", t("Ce que ça ne fait pas", "What it does not do"),
+        el("p", {}, t("Ça ne remplace ni un bon mot de passe, ni les mises à jour des applications, ni les réglages de ta box.", "It does not replace a good password, the updates of the apps, or the settings of your router.")))),
+  ];
+}
+
+function protect(part) {
+  const now = more().protect.state, title = [home_(), el("h1", {}, CARDS.protect.name())];
+  if (!more().system.supported) return [title, el("p", { class: "lead" }, CARDS.protect.what()), unsupported()];
+  if (now === "waiting") return [title, confirming()];
+  if (now === "on") return [title, protectedNow()];
+  const back = now === "back" && el("section", { class: "outcome problem" },
+    el("h2", {}, mark("failed"), t("Tout est revenu comme avant", "Everything is back to before")),
+    el("p", {}, t("Personne n'a confirmé dans les 10 minutes. Rien n'a été perdu, tu peux recommencer.", "Nobody confirmed within 10 minutes. Nothing was lost, you can start again.")));
+  if (part !== "go") return [title, el("p", { class: "lead" }, CARDS.protect.what()), back, facts("protect"), twoWays("#protect-go", "#protect-guide")];
+  return [
+    crumb("#protect", CARDS.protect.name()),
+    el("h1", {}, t("Une commande, dans le terminal", "One command, in the terminal")),
+    el("p", { class: "lead" }, t("Aucun bouton ici, exprès : une page web ne doit jamais pouvoir toucher à la sécurité de l'ordinateur.", "No button here, on purpose: a web page must never be able to touch the security of the computer.")),
+    command(inProject("./install.sh --protect")),
+    el("p", { class: "hint", role: "status" }, t("Dès qu'elle tourne, la suite s'affiche ici.", "As soon as it runs, what comes next shows up here.")),
+    el("section", { class: "part" }, el("h2", {}, t("Ce qu'elle fait", "What it does")),
+      el("ol", { class: "todo" }, [
+        t("Elle demande le mot de passe de l'ordinateur et copie les réglages actuels.", "It asks for the password of the computer and copies the current settings."),
+        t("Elle attend une vraie connexion avec ta {?key|clé}. Sans cette preuve, elle ne coupe pas les mots de passe.", "It waits for a real connection with your {?key|key}. Without that proof, passwords stay on."),
+        t("Elle montre la liste des changements et te demande si tu es d'accord.", "It shows the list of changes and asks if you agree."),
+        t("Elle les applique, puis te laisse 10 minutes pour confirmer depuis une nouvelle connexion.", "It applies them, then gives you 10 minutes to confirm from a new connection."),
+      ].map((line) => el("li", {}, el("p", {}, tell(line)))))),
+    el("section", { class: "part folds" },
+      fold("terminal", t("Ouvrir un terminal", "Open a terminal"),
+        el("p", {}, t("Sur le serveur : cherche « Terminal » dans les applications. Depuis un autre ordinateur (Terminal sur Mac, PowerShell sur Windows) :", "On the server: look for \"Terminal\" in the apps. From another computer (Terminal on a Mac, PowerShell on Windows):")), command(sshLine())),
+      fold("looks", t("Voir à quoi ça ressemble", "See what it looks like"), el("pre", { class: "notes", tabindex: "0" }, both(more().protect.sample)))),
+    el("p", { class: "after" }, el("a", { href: "#protect-guide" }, t("Je préfère être guidé, pour apprendre", "I would rather be guided, to learn"))),
+  ];
+}
+
+/* ---- 3. Monitoring ---- */
+
+function monitoring() {
+  const now = more().monitoring, title = [home_(), el("h1", {}, CARDS.monitoring.name())];
+  const add = () => confirm({
+    title: t("Ajouter la surveillance ?", "Add monitoring?"), password: true, go: t("Ajouter", "Add"), body: { what: "job", action: "monitoring" },
+    text: t("Ce même mot de passe ouvrira Grafana.", "The same password will open Grafana."),
+  });
+  if (now.state !== "on") return [title, el("p", { class: "lead" }, CARDS.monitoring.what()), outcome(kept.job), facts("monitoring"), twoWays(add, "#monitoring-guide")];
+  const keep = el("input", { type: "checkbox", id: "keep-data", checked: true });
+  return [
+    title, el("p", { class: "lead" }, t("Tes courbes sont prêtes, avec ton identifiant habituel.", "Your charts are ready, with your usual login.")), outcome(kept.job),
+    el("div", { class: "actions" }, outside(address("grafana"), t("Ouvrir Grafana", "Open Grafana"))),
+    el("section", { class: "part" }, el("h2", {}, t("Tu y vois", "What you see there")),
+      el("ul", { class: "plainlist" }, now.panels.map((one) => el("li", {}, both(one))))),
+    el("section", { class: "part" }, el("h2", {}, t("Alertes", "Alerts")),
+      el("p", { class: "hint" }, t("Elles s'affichent aussi sur l'accueil du tableau de bord.", "They also show on the home page of the dashboard.")),
+      el("ul", { class: "found alerts" }, now.alerts.map((one) => el("li", {}, el("span", {}, both(one)), state(...(one.calm === null ? ["waiting", t("pas de capteur", "no sensor")] : one.calm ? ["done", t("calme", "quiet")] : ["failed", t("à regarder", "look at it")])))))),
+    el("section", { class: "part folds" }, fold("undo-monitoring", t("Retirer la surveillance", "Remove monitoring"),
+      el("label", { class: "reveal" }, keep, t("Garder les mesures", "Keep the measurements")),
+      el("button", { type: "button", class: "small", onclick: () => confirm({ title: t("Retirer la surveillance ?", "Remove monitoring?"), password: true, go: t("Retirer", "Remove"), body: { what: "job", action: "unmonitoring", keep: keep.checked },
+        text: keep.checked ? t("Les mesures sont gardées. Tu les retrouveras si tu la remets.", "The measurements are kept. They come back if you add it again.") : t("Les mesures sont effacées pour toujours.", "The measurements are deleted for good.") }) }, t("Retirer", "Remove")))),
+  ];
+}
+
+/* ---- 4. Domain name and HTTPS ---- */
+
+const PROVIDERS = {
+  duckdns: { name: "DuckDNS", fields: [["token", "Token"]], end: ".duckdns.org", page: "https://www.duckdns.org",
+    how: () => t("Connecte-toi sur duckdns.org, ajoute un nom, puis copie le « token » en haut de la page.", "Sign in on duckdns.org, add a name, then copy the \"token\" at the top of the page.") },
+  cloudflare: { name: "Cloudflare", fields: [["token", "API token"]], page: "https://dash.cloudflare.com/profile/api-tokens",
+    how: () => t("Crée un jeton avec le modèle « Edit zone DNS », limité à ton domaine.", "Create a token with the \"Edit zone DNS\" template, limited to your domain.") },
+  gandi: { name: "Gandi", fields: [["token", "Personal Access Token"]], page: "https://admin.gandi.net",
+    how: () => t("Crée un jeton d'accès personnel qui gère seulement ce domaine.", "Create a personal access token that only manages this domain.") },
+  ovh: { name: "OVHcloud", fields: [["key", "Application key"], ["secret", "Application secret"], ["consumer", "Consumer key"]], page: "https://www.ovh.com/auth/api/createToken",
+    how: () => t("Crée les trois clés, avec les droits sur /domain/zone/ seulement.", "Create the three keys, with rights on /domain/zone/ only.") },
+};
+const draft = { provider: "duckdns", name: "", email: "", secrets: {} }; // kept while you move around, gone with the page
+
+function domain() {
+  const typed = draft.name.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const end = PROVIDERS[draft.provider].end;
+  return end ? `${typed.replace(end, "") || t("mamaison", "myhome")}${end}` : typed || t("mamaison.fr", "myhome.com");
+}
+const places = (base) => [["dashboard", t("accueil", "home")], ...["jellyfin", "seerr", "radarr", "sonarr"].map((id) => [id, id])].map(([id, first]) => [id, `${first}.${base}`]);
+
+function domainForm() {
+  const provider = PROVIDERS[draft.provider];
+  const preview = el("ul", { class: "found" });
+  const show = () => preview.replaceChildren(...places(domain()).slice(0, 3).map(([id, name]) => el("li", {}, el("span", {}, id === "dashboard" ? t("Tableau de bord", "Dashboard") : nameOf(id)), el("b", {}, `https://${name}`))));
+  show();
+  const input = (id, label, value, oninput, extra = {}) => el("div", { class: "field" }, el("label", { class: "name", for: id }, label), el("input", { type: "text", id, value, autocapitalize: "none", autocomplete: "off", spellcheck: "false", oninput, ...extra }));
+  const pick = (id, label, note) => el("label", { class: "choice" }, el("input", { type: "radio", name: "provider", value: id, id: `provider-${id}`, checked: draft.provider === id,
+    onchange: () => { Object.assign(draft, { provider: id, secrets: {} }); draw(true).then(() => $(`provider-${id}`)?.focus()); } }), el("b", {}, label), el("small", {}, note));
+  const form = el("form", {
+    novalidate: true,
+    onsubmit: (event) => {
+      event.preventDefault();
+      form.querySelector(".problem")?.remove();
+      const empty = [...form.querySelectorAll("input:not([type=radio])")].find((one) => !one.value.trim());
+      form.querySelectorAll("[aria-invalid]").forEach((one) => one.removeAttribute("aria-invalid"));
+      if (empty) {
+        empty.setAttribute("aria-invalid", "true");
+        form.querySelector(".actions").before(el("div", { class: "problem", role: "alert" }, el("b", {}, "Attention"), el("p", {}, t(`Il manque : ${empty.labels[0].textContent}.`, `Missing: ${empty.labels[0].textContent}.`))));
+        return empty.focus();
+      }
+      return confirm({
+        title: t("Mettre en place ces adresses ?", "Set up these addresses?"), password: true, go: t("C'est parti", "Go"),
+        text: [t(`${domain()} mènera à cet ordinateur, à la maison seulement.`, `${domain()} will lead to this computer, at home only.`), t("Les adresses actuelles continuent de marcher.", "The current addresses keep working.")],
+        body: { what: "job", action: "https", provider: draft.provider, domain: domain(), email: draft.email, secrets: draft.secrets }, done: () => { draft.secrets = {}; },
+      });
+    },
+  },
+  el("fieldset", { class: "choices" }, el("legend", { class: "name" }, t("Ton nom de domaine", "Your domain name")),
+    pick("duckdns", t("Je n'en ai pas, j'en veux un gratuit", "I have none, I want a free one"), "DuckDNS"),
+    ["cloudflare", "gandi", "ovh"].map((id) => pick(id, t(`J'en ai un chez ${PROVIDERS[id].name}`, `I have one at ${PROVIDERS[id].name}`), t("Le nom reste chez eux", "The name stays with them")))),
+  el("p", { class: "hint after" }, provider.how(), " ", outside(provider.page, t(`Ouvrir ${provider.name}`, `Open ${provider.name}`))),
+  input("domain", provider.end ? t("Le nom choisi", "The name you chose") : t("Ton domaine", "Your domain"), draft.name, (event) => { draft.name = event.target.value; show(); }, { placeholder: t(provider.end ? "mamaison" : "mamaison.fr", provider.end ? "myhome" : "myhome.com") }),
+  provider.fields.map(([key, label]) => input(`dns-${key}`, label, draft.secrets[key] || "", (event) => { draft.secrets[key] = event.target.value; }, { type: "password" })),
+  el("p", { class: "hint" }, t("Rangé dans un fichier que toi seul peux lire. Jamais affiché ensuite.", "Stored in a file that only you can read. Never shown again.")),
+  input("email", t("Ton adresse e-mail", "Your e-mail address"), draft.email, (event) => { draft.email = event.target.value; }, { type: "text", inputmode: "email", autocomplete: "email" }),
+  el("p", { class: "hint" }, t("Let's Encrypt, qui fabrique le cadenas gratuitement, la demande. Elle n'est donnée à personne d'autre.", "Let's Encrypt, which makes the padlock for free, asks for it. It is given to nobody else.")),
+  el("p", { class: "name" }, t("Tu auras", "You will get")), preview,
+  el("div", { class: "actions" }, el("button", { class: "go", type: "submit", id: "https-start" }, t("Continuer", "Continue"))));
+  return [crumb("#https", CARDS.https.name()), el("h1", {}, t("Choisis ton nom", "Choose your name")), form];
+}
+
+function https(part) {
+  const now = more().https, title = [home_(), el("h1", {}, CARDS.https.name())];
+  if (now.state === "blocked") {
+    return [title, el("section", { class: "outcome problem" }, el("h2", {}, mark("failed"), t("Ta box bloque ce nom", "Your router blocks this name")),
+      el("p", {}, t(`Le certificat est prêt, mais ${now.domain} ne répond pas chez toi. Certaines box refusent un nom qui mène à la maison. C'est une protection, pas une panne.`, `The certificate is ready, but ${now.domain} gets no answer at home. Some routers refuse a name that leads home. It is a protection, not a failure.`)),
+      el("ol", { class: "todo" },
+        el("li", {}, el("p", {}, t("Dans la page de ta box, cherche « DNS rebinding » et ajoute ton nom aux exceptions.", "In the page of your router, look for \"DNS rebinding\" and add your name to the exceptions.")), command(now.domain)),
+        el("li", {}, el("p", {}, t("Pas de réglage de ce genre ? Change le DNS de tes appareils.", "No such setting? Change the DNS of your devices.")), command("9.9.9.9"))),
+      el("button", { type: "button", class: "small", id: "again-https", onclick: () => request({ what: "job", action: "names" }) }, t("Vérifier à nouveau", "Check again"))),
+    el("p", { class: "hint after" }, t("En attendant, les adresses habituelles marchent.", "Meanwhile, the usual addresses work.")), undoHttps()];
+  }
+  if (now.state === "on") {
+    return [title, outcome(kept.job), el("p", { class: "passed" }, mark("done"), t("Cadenas en place, renouvelé tout seul", "Padlock in place, renewed by itself")),
+      el("ul", { class: "found addresses" }, places(now.domain).map(([id, name]) => el("li", {}, el("span", {}, id === "dashboard" ? t("Tableau de bord", "Dashboard") : nameOf(id)), outside(`https://${name}`, name)))),
+      el("p", { class: "note" }, el("b", {}, t("À savoir : ", "Good to know: ")), t(`Dans ta box, réserve l'adresse ${info.lan_ip} pour cet ordinateur. Si elle change, ces noms ne mènent plus nulle part.`, `In your router, reserve the address ${info.lan_ip} for this computer. If it changes, these names lead nowhere.`)),
+      undoHttps()];
+  }
+  if (part === "go") return domainForm();
+  return [title, el("p", { class: "lead" }, CARDS.https.what()), outcome(kept.job), facts("https"), twoWays("#https-go", "#https-guide")];
+}
+
+const undoHttps = () => el("section", { class: "part folds" }, fold("undo-https", t("Retirer le nom et le HTTPS", "Remove the name and HTTPS"),
+  el("button", { type: "button", class: "small", onclick: () => confirm({ title: t("Retirer le nom et le HTTPS ?", "Remove the name and HTTPS?"), password: true, go: t("Retirer", "Remove"), body: { what: "job", action: "unhttps" },
+    text: t("Traefik, le certificat et le jeton sont effacés de cet ordinateur. Les adresses habituelles restent.", "Traefik, the certificate and the token are deleted from this computer. The usual addresses stay.") }) }, t("Retirer", "Remove"))));
+
+/* ---- Guide me: one step at a time, checked for real ---- */
+
+const steps = {}; // which step of each card is on screen
+
+function lesson(card) {
+  const all = LESSONS_MORE[card], { done = [], busy = "", problems = [] } = more().guide?.[card] || {};
+  steps[card] ??= Math.min(all.filter((one) => done.includes(one.id)).length, all.length - 1);
+  const at = steps[card], now = all[at], last = at === all.length - 1, passed = done.includes(now.id);
+  const go = (by) => { steps[card] += by; draw(); };
+  const values = { user: more().user, ip: info.lan_ip, project: more().project };
+  const filled = (text) => text.replace(/<(user|ip|project)>/g, (_, key) => values[key]);
+  return [
+    crumb(`#${card}`, CARDS[card].name()),
+    el("p", { class: "progress" }, el("span", { class: "marks", "aria-hidden": "true" }, all.map((one, i) => el("i", { class: i <= at ? "past" : "" }))), t(`Étape ${at + 1} sur ${all.length}`, `Step ${at + 1} of ${all.length}`)),
+    el("h1", {}, now[lang].title),
+    el("p", { class: "lead" }, tell(now[lang].why)),
+    el("ol", { class: "todo" }, now[lang].todo.map((item) => el("li", {}, [item].flat().map((part) => (part.startsWith("$ ") ? command(filled(part.slice(2))) : el("p", {}, rich(part))))))),
+    passed && !busy && el("p", { class: "passed" }, mark("done"), t("Fait et vérifié", "Done and checked")),
+    !busy && problems.length > 0 && el("div", { class: "problem", role: "alert" }, el("b", {}, t("Pas encore", "Not yet")), problems.map((one) => el("p", {}, both(one)))),
+    el("div", { class: "actions" },
+      passed ? last ? el("a", { class: "go", href: `#${card}` }, t("Terminer", "Finish")) : el("button", { class: "go", type: "button", id: "next-step", onclick: () => go(1) }, t("Étape suivante", "Next step"))
+        : el("button", { class: "go", type: "button", id: "check-step", "aria-disabled": busy ? "true" : null, onclick: () => busy || request({ what: "lesson", card, step: now.id }) }, busy ? t("Un instant…", "One moment…") : t("Vérifier", "Check"))),
+    fold(`more-${card}-${now.id}`, t("En savoir plus", "Learn more"), el("p", {}, rich(now[lang].more)), el("p", {}, outside(now.link, t("Documentation officielle", "Official documentation")))),
+    at > 0 && el("p", { class: "plain-actions" }, el("button", { class: "link", type: "button", onclick: () => go(-1) }, t("Étape précédente", "Previous step"))),
+  ];
+}
+
+/* ---- The page ---- */
+
+const ACTIONS = ["checkup", "monitoring", "unmonitoring", "https", "unhttps", "names"];
+
+function advanced({ card, part }) {
+  const job = kept.job;
+  if (job?.state === "running" && job.steps.length > 0 && (!card || ACTIONS.includes(job.action))) return [el("h1", {}, t("Je m'en occupe", "Working on it")), progress(job)];
+  if (!card) return cards();
+  if (part === "guide") return lesson(card);
+  return { checkup, protect, monitoring, https }[card](part);
+}

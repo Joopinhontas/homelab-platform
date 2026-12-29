@@ -35,6 +35,12 @@ const jobs = {
   options: () => t("Changement d'outils", "Change of tools"),
   forget: () => t("Suppression de réglages", "Deletion of settings"),
   repair: () => t("Relance des applications", "Restart of the apps"),
+  checkup: () => t("Bilan de sécurité", "Security checkup"),
+  monitoring: () => t("Ajout de la surveillance", "Adding monitoring"),
+  unmonitoring: () => t("Retrait de la surveillance", "Removing monitoring"),
+  https: () => t("Nom de domaine et HTTPS", "Domain name and HTTPS"),
+  unhttps: () => t("Retrait du nom et du HTTPS", "Removing the name and HTTPS"),
+  names: () => t("Vérification des adresses", "Check of the addresses"),
 };
 
 /* ---- Asking ---- */
@@ -418,7 +424,7 @@ function toolbox() {
 let timer = 0;
 async function follow() {
   clearTimeout(timer);
-  if (!["upkeep", "tools"].includes(place())) return;
+  if (!["upkeep", "tools"].includes(place()) && !advancedAt(place())) return;
   const before = JSON.stringify([kept && { ...kept, now: 0, awake: kept.awake }, info.tools, info.job, Object.keys(lost)]);
   const [fresh, mine] = await Promise.all([ask("/api/state").catch(() => null), ask("/api/keeper").catch(() => null)]);
   if (fresh?.code === 200) info = fresh.data;

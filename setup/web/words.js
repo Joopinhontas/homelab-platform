@@ -40,6 +40,42 @@ const WORDS = {
     fr: ["Source", "Un site où chercher, aussi appelé indexeur. Sans source, aucune recherche ne trouve rien."],
     en: ["Source", "A site to search, also called an indexer. Without a source, no search finds anything."],
   },
+  ssh: {
+    fr: ["SSH", "La porte pour commander un ordinateur à distance, depuis un terminal."],
+    en: ["SSH", "The door to control a computer from another one, in a terminal."],
+  },
+  key: {
+    fr: ["Clé SSH", "Un fichier sur ton ordinateur qui remplace le mot de passe. Impossible à deviner."],
+    en: ["SSH key", "A file on your computer that replaces the password. Impossible to guess."],
+  },
+  firewall: {
+    fr: ["Pare-feu", "Le portier de l'ordinateur. Il laisse passer ce qui est prévu et refuse le reste."],
+    en: ["Firewall", "The doorman of the computer. It lets in what is expected and refuses the rest."],
+  },
+  dns: {
+    fr: ["DNS", "L'annuaire d'Internet. Il donne l'adresse qui correspond à un nom."],
+    en: ["DNS", "The phone book of the internet. It gives the address that goes with a name."],
+  },
+  certificate: {
+    fr: ["Certificat", "Ce qui met le cadenas dans le navigateur. Let's Encrypt en fabrique gratuitement."],
+    en: ["Certificate", "What puts the padlock in the browser. Let's Encrypt makes them for free."],
+  },
+  token: {
+    fr: ["Jeton", "Un mot de passe réservé à un programme, limité à une seule tâche. Il s'annule sans toucher à ton compte."],
+    en: ["Token", "A password kept for a program, limited to one task. It can be cancelled without touching your account."],
+  },
+  proxy: {
+    fr: ["Aiguilleur (reverse proxy)", "Il reçoit toutes les visites et envoie chacune à la bonne application, selon le nom demandé."],
+    en: ["Reverse proxy", "It receives every visit and sends each one to the right app, according to the name asked for."],
+  },
+  ansible: {
+    fr: ["Ansible", "Un outil qui règle un ordinateur à partir d'une liste écrite. Relancé, il ne change rien de plus."],
+    en: ["Ansible", "A tool that sets up a computer from a written list. Run again, it changes nothing more."],
+  },
+  terraform: {
+    fr: ["Terraform", "Un outil qui construit ce que tu décris dans un fichier, et sait aussi le défaire."],
+    en: ["Terraform", "A tool that builds what you describe in a file, and can also take it down."],
+  },
 };
 
 /* A word that explains itself under the paragraph where it is. */

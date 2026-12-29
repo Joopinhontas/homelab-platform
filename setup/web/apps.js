@@ -22,6 +22,7 @@ const ABOUT = {
   "navidrome": {"name": "Navidrome", "fr": "Joue ta musique, à la maison comme dehors.", "en": "Plays your music, at home and outside."},
   "lidarr": {"name": "Lidarr", "fr": "Cherche les albums que tu veux, les fait télécharger, puis les range.", "en": "Looks for the albums you want, has them downloaded, then files them."},
   "portainer": {"name": "Portainer", "fr": "Montre les conteneurs de cet ordinateur et permet de les piloter.", "en": "Shows the containers of this computer and lets you control them."},
+  "grafana": {"name": "Grafana", "fr": "Dessine les courbes de cet ordinateur et de tes applications.", "en": "Draws the charts of this computer and of your apps."},
   "dashboard": {"name": "Dashboard", "fr": "Cette page.", "en": "This page."},
   "keeper": {"name": "Keeper", "fr": "Met à jour, sauvegarde et fait le ménage depuis le tableau de bord.", "en": "Updates, backs up and cleans from the dashboard."}
 };
