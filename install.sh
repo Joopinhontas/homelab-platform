@@ -568,7 +568,7 @@ clear_run() { # only the files of .setup, never a folder below it
   rmdir "$RUN"
 }
 
-random_token() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40 || true; }
+random_token() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 40 || true; }
 
 prepare_run() {
   local gpu=0 hosts bind=127.0.0.1 locked

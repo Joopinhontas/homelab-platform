@@ -92,13 +92,16 @@ jobs:
       - run: setup/tests/e2e.sh
       - name: Another installation, with three folders on two disks
         env:
-          ARR_MOVIES_DIR: /tmp/own/movies
-          ARR_SHOWS_DIR: /tmp/own/shows
-          ARR_DOWNLOADS_DIR: /dev/shm/downloads
+          ARR_MOVIES_DIR: /srv/own/movies
+          ARR_SHOWS_DIR: /srv/own/shows
+          ARR_DOWNLOADS_DIR: /srv/second-disk/downloads
           HARDLINKS: "no"
         run: |
           docker compose --profile '*' down
-          mkdir -p /tmp/second /tmp/own/movies /tmp/own/shows /dev/shm/downloads
+          sudo mkdir -p /srv/own /srv/second-disk
+          sudo mount -t tmpfs -o size=1g second-disk /srv/second-disk
+          sudo chown "$USER" /srv/own /srv/second-disk
+          mkdir -p /tmp/second /srv/own/movies /srv/own/shows /srv/second-disk/downloads
           git archive HEAD | tar x -C /tmp/second
           cd /tmp/second
           ./install.sh --yes --lang en
