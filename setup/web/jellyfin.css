@@ -1,48 +1,93 @@
-/* Joopin's Lab: black cinema look for Jellyfin 10.11 and later.
-   It only sets the colors that Jellyfin offers to themes, then a few shapes.
-   No file from outside. Text #EFECE6, action #FF4F00 with black text on it. */
-:root, :root[data-theme] {
-  --jf-palette-primary-main: #ff4f00 !important; --jf-palette-primary-mainChannel: 255 79 0 !important;
-  --jf-palette-primary-dark: #ff7a3d !important; --jf-palette-primary-light: #ff7a3d !important;
-  --jf-palette-primary-contrastText: #0b0b0c !important;
-  --jf-palette-secondary-main: #ff7a3d !important; --jf-palette-secondary-mainChannel: 255 122 61 !important;
-  --jf-palette-secondary-dark: #ff9b6b !important; --jf-palette-secondary-contrastText: #0b0b0c !important;
-  --jf-palette-text-primary: #efece6 !important; --jf-palette-text-primaryChannel: 239 236 230 !important;
-  --jf-palette-text-secondary: #b3afa7 !important; --jf-palette-text-secondaryChannel: 179 175 167 !important;
-  --jf-palette-background-default: #0b0b0c !important; --jf-palette-background-defaultChannel: 11 11 12 !important;
-  --jf-palette-background-paper: #151516 !important; --jf-palette-background-paperChannel: 21 21 22 !important;
-  --jf-palette-background-defaultImage: none !important;
-  --jf-palette-AppBar-defaultBg: #0b0b0c !important; --jf-palette-AppBar-transparentBg: rgba(11, 11, 12, .6) !important;
-  --jf-palette-AppBar-gradient: none !important;
-  --jf-palette-Button-inheritContainedBg: #232325 !important; --jf-palette-Button-inheritContainedHoverBg: #323235 !important;
-  --jf-palette-FilledInput-bg: #1c1c1e !important; --jf-palette-FilledInput-borderColor: #77736c !important;
-  --jf-palette-SnackbarContent-bg: #232325 !important; --jf-palette-SnackbarContent-color: #efece6 !important;
-  --jf-card-borderRadius: .6em !important;
+/* Joopin's Lab: graphite cinema look for Jellyfin 12.
+   The base is ElegantFin by lscambo13 (GPL-2.0), https://github.com/lscambo13/ElegantFin
+   It is not copied here: each browser loads it from jsDelivr, pinned to one
+   commit, and it loads its fonts from Google. Without them, the layer below
+   still works on top of the normal Jellyfin. look.py puts this piece first. */
+@import url("https://cdn.jsdelivr.net/gh/lscambo13/ElegantFin@5efc1105e9a56424d2252d73c04cafe484fb9e92/Theme/ElegantFin-jellyfin-theme-build-latest-minified.css");
+
+/* Colors: graphite, text #F5F5F7, quiet text #A1A1A6, one blue for what is active. */
+:root {
+  --darkerGradientPoint: #000; --darkerGradientPointAlpha: rgba(0, 0, 0, .85);
+  --lighterGradientPoint: #0b0b0c; --lighterGradientPointAlpha: rgba(11, 11, 12, .85); --gradientPointAlpha: rgba(0, 0, 0, .3);
+  --headerColor: rgba(0, 0, 0, .55); --drawerColor: rgba(14, 14, 16, .94);
+  --borderColor: #2c2c2e; --darkerBorderColor: #1c1c1e; --lighterBorderColor: rgba(255, 255, 255, .12);
+  --selectorBackgroundColor: #1c1c1e; --selectorBackgroundColorAlpha: rgba(28, 28, 30, .6);
+  --textColor: #f5f5f7; --dimTextColor: #a1a1a6;
+  --accentColor: #0a84ff; --accentHoverColor: #409cff;
+  --owl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 27 220 206'%3E%3Cg transform='translate(128 130) translate(-128 -157)'%3E%3Cpath fill='%23EFECE6' d='M128 79.5A60 60 0 0 1 234 118V150A106 106 0 0 1 22 150V118A60 60 0 0 1 128 79.5Z'/%3E%3Cpath fill='%230B0B0C' d='M128.00 110.36A47 47 0 1 1 202.44 157.42L128 214L53.56 157.42A47 47 0 1 1 128.00 110.36Z'/%3E%3Crect fill='%23EFECE6' x='124.5' y='100' width='7' height='50'/%3E%3Ccircle fill='%23EFECE6' cx='92' cy='132' r='22'/%3E%3Ccircle fill='%230B0B0C' cx='92' cy='132' r='14'/%3E%3Ccircle fill='%23EFECE6' cx='92' cy='132' r='8'/%3E%3Ccircle fill='%23EFECE6' cx='164' cy='132' r='22'/%3E%3Ccircle fill='%230B0B0C' cx='164' cy='132' r='14'/%3E%3Ccircle fill='%23FF4F00' cx='164' cy='132' r='8'/%3E%3Cpath fill='%23FF4F00' d='M117 152H139L128 180Z'/%3E%3C/g%3E%3C/svg%3E");
 }
 
-/* The bar at the top melts into the picture instead of sitting on it. */
-header.MuiAppBar-root { background: transparent !important; box-shadow: none !important; border-bottom: 0 !important; }
-header.MuiAppBar-root::before {
-  content: ""; position: absolute; inset: 0 0 -28px; z-index: -1; pointer-events: none;
-  background: linear-gradient(180deg, rgba(11, 11, 12, .94) 0%, rgba(11, 11, 12, .7) 60%, rgba(11, 11, 12, 0) 100%);
+/* A quiet gradient, except during a video: Jellyfin then sets
+   html.transparentDocument, and an opaque page would hide the picture. It is on
+   html alone, so that the backdrop of a movie, when turned on, stays visible. */
+html:not(.transparentDocument) {
+  background: radial-gradient(120% 70% at 50% -10%, #1c1f27 0%, rgba(28, 31, 39, 0) 60%),
+              linear-gradient(180deg, #111216 0%, #0a0b0d 55%, #08090a 100%) !important;
+  background-attachment: fixed !important; background-color: #0a0b0d !important;
 }
+html:not(.transparentDocument) body, html:not(.transparentDocument) .backdropContainer, html:not(.transparentDocument) .skinBody, html:not(.transparentDocument) .backgroundContainer,
+html:not(.transparentDocument) .mainAnimatedPages, html:not(.transparentDocument) .page { background: transparent !important; }
+html:not(.transparentDocument) .backgroundContainer.withBackdrop {
+  background: linear-gradient(180deg, rgba(8, 9, 11, .45) 0%, rgba(8, 9, 11, .9) 60%, #08090a 100%) !important; opacity: 1 !important;
+}
+#videoOsdPage, .transparentDocument .page, .transparentDocument .mainAnimatedPages, .transparentDocument body { background: transparent !important; }
+
+/* No bar at the top: a blurred veil that melts into the picture, and plain words. */
+header.MuiAppBar-root { background: transparent !important; border-bottom: 0 !important; box-shadow: none !important; }
+header.MuiAppBar-root::before {
+  content: ""; position: absolute; inset: 0 0 -32px 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(180deg, rgba(8, 9, 11, .85) 0%, rgba(8, 9, 11, .5) 55%, rgba(8, 9, 11, 0) 100%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%); backdrop-filter: blur(16px) saturate(150%);
+  -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent 100%); mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
+}
+header.MuiAppBar-root .MuiButton-startIcon.MuiButton-iconSizeMedium { display: none !important; }
+header.MuiAppBar-root a.MuiButton-root {
+  color: rgba(245, 245, 247, .7) !important; background: transparent !important; text-transform: none !important;
+  font-size: .95rem !important; font-weight: 500 !important; letter-spacing: -.005em; min-width: 0 !important;
+  padding: 6px 12px !important; transition: color .2s ease;
+}
+header.MuiAppBar-root a.MuiButton-root:hover, header.MuiAppBar-root a.MuiButton-root:focus-visible { color: #f5f5f7 !important; }
+header.MuiAppBar-root .MuiButton-root, header.MuiAppBar-root .MuiIconButton-root { outline: 0 !important; border: 0 !important; box-shadow: none !important; }
+header.MuiAppBar-root a.MuiButton-root:focus-visible { text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 2px; }
+header.MuiAppBar-root a.MuiButton-root[href="#/"] { color: #f5f5f7 !important; font-weight: 700 !important; font-size: 1.05rem !important; margin-right: 14px; }
+header.MuiAppBar-root .MuiIconButton-root { color: rgba(245, 245, 247, .82) !important; background: transparent !important; transition: color .2s ease; }
+header.MuiAppBar-root .MuiIconButton-root:hover { color: #f5f5f7 !important; }
+/* With the keyboard or a remote: a line, not only a color. */
+a:focus-visible, button:focus-visible, .card:focus-visible { outline: 3px solid #f5f5f7 !important; outline-offset: 2px; }
+header.MuiAppBar-root .MuiIconButton-root:focus-visible { outline: 3px solid #f5f5f7 !important; outline-offset: -3px; }
+
+/* The owl of Joopin's Lab instead of the logo, at the top and over the login form. */
+header.MuiAppBar-root a[href="#/"] .MuiButton-startIcon img {
+  width: 1.5em; height: 1.4em; max-width: none !important; max-height: none !important;
+  object-fit: none; object-position: -999px 0; background: var(--owl) center / contain no-repeat;
+}
+.manualLoginForm::before, .visualLoginForm::before {
+  content: "" !important; display: block !important; position: static !important; width: 5.5rem; height: 5rem; margin: 0 auto 1rem !important;
+  background: var(--owl) center / contain no-repeat;
+}
+.manualLoginForm .sectionTitle, .visualLoginForm > h1 { display: block !important; margin-top: 0; text-align: center; } /* in your language */
 
 /* Rows: larger titles, tighter letters. */
-.sectionTitle { font-size: 1.4em; font-weight: 650; letter-spacing: -.012em; color: #efece6; }
-.verticalSection { margin-bottom: 1.3em; }
-.cardText-first { font-weight: 500; color: #efece6; }
+.sectionTitle { font-size: 1.45em !important; font-weight: 650 !important; letter-spacing: -.012em; color: var(--textColor) !important; }
+.verticalSection { margin-bottom: 1.4em; }
 
-/* One zoom, on the frame of the poster only. */
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .card .cardScalable { transition: transform .28s cubic-bezier(.2, .8, .2, 1), box-shadow .28s ease; }
-  .card:hover .cardScalable { transform: scale(1.03); box-shadow: 0 14px 30px rgba(0, 0, 0, .55); }
+/* Posters first: one quiet line below, no year under the vertical ones. */
+.cardText-first { font-size: .9em; font-weight: 500; color: var(--dimTextColor); }
+.portraitCard .cardText-secondary, .overflowPortraitCard .cardText-secondary { display: none !important; }
+.cardImageContainer, .cardContent { border-radius: .7em !important; }
+/* One zoom, on the frame only. ElegantFin also zooms the picture and the card. */
+.card .cardBox, .card:hover .cardBox, .card .cardImageContainer, .card:hover .cardImageContainer {
+  transform: none !important; box-shadow: none !important;
 }
+@media (hover: hover) {
+  .card .cardScalable { transition: transform .28s cubic-bezier(.2, .8, .2, 1), box-shadow .28s ease, border-color .28s ease !important; }
+  .card:hover .cardScalable { transform: scale(1.03) !important; box-shadow: 0 14px 30px rgba(0, 0, 0, .55) !important;
+    border-color: rgba(255, 255, 255, .5) !important; }
+}
+@media (prefers-reduced-motion: reduce) { .card .cardScalable, .card:hover .cardScalable { transition: none !important; transform: none !important; } }
 
-/* Where you are with the keyboard or the remote: a line, not only a color. */
-.card:focus .cardScalable, .card:focus-visible .cardScalable, .show-focus .card:focus .cardScalable { outline: 3px solid #efece6; outline-offset: 3px; }
-.emby-button:focus-visible, .paper-icon-button-light:focus-visible, .emby-tab-button:focus-visible, .listItem:focus-visible,
-.MuiButtonBase-root:focus-visible { outline: 3px solid #efece6 !important; outline-offset: 2px; }
-.emby-tab-button-active { color: #efece6 !important; text-decoration: underline; text-decoration-color: #ff4f00; text-decoration-thickness: 3px; text-underline-offset: 9px; }
-.button-link { color: #ff7a3d; }
-
-@media (max-width: 600px) { .sectionTitle { font-size: 1.2em; } .verticalSection { margin-bottom: 1em; } }
+/* Phone: smaller titles. */
+@media (max-width: 600px) {
+  .sectionTitle { font-size: 1.2em !important; }
+  .verticalSection { margin-bottom: 1em; }
+}

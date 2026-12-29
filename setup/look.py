@@ -1,7 +1,8 @@
-"""The colors of Joopin's Lab in Jellyfin and Portainer: optional, reversible.
+"""The look of Joopin's Lab in Jellyfin and Portainer: optional, reversible.
 
 Only settings that both apps offer for this. Your own style in Jellyfin is
-kept: ours is a block between two marks, added or taken away.
+kept: ours stands between marks, added or taken away. It is in two pieces,
+because an @import only counts at the very top, and our rules come last.
 """
 
 import os
@@ -19,11 +20,12 @@ def without(css):
 
 
 def dressed(css, on):
-    """Your style, with ours after it or not."""
+    """Your style, with ours around it or not."""
     if not on:
         return without(css)
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "jellyfin.css"), encoding="utf-8") as handle:
-        return f"{without(css)}\n{BEGIN}\n{handle.read()}{END}\n"
+        first, rules = re.fullmatch(r"(.*?@import url[^\n]*\n)(.*)", handle.read(), re.S).groups()
+    return f"{BEGIN}\n{first}{END}\n{without(css)}\n{BEGIN}\n{rules}{END}\n"
 
 
 def is_on():
