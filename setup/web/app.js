@@ -516,6 +516,7 @@ function doing(item, names) {
     item.app && el("a", {
       class: "small", target: "_blank", rel: "noopener", href: `http://${hostName()}:${info.ports[item.app]}${item.path}`,
     }, t(`Ouvrir ${names[item.app]}`, `Open ${names[item.app]}`)),
+    item.shot && picture(item.shot),
     item.values.length > 0 && el("dl", { class: "values" }, item.values.map(typed)));
 }
 

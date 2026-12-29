@@ -65,7 +65,8 @@ class Engine:
 
     def running(self, name):
         found = self.container(name)
-        return bool(found and found["State"]["Running"])
+        # Docker also calls "running" an app that falls and restarts in a loop.
+        return bool(found and found["State"]["Running"] and not found["State"].get("Restarting"))
 
     def remove(self, name):
         try:

@@ -1,0 +1,48 @@
+/* Joopin's Lab: black cinema look for Jellyfin 10.11 and later.
+   It only sets the colors that Jellyfin offers to themes, then a few shapes.
+   No file from outside. Text #EFECE6, action #FF4F00 with black text on it. */
+:root, :root[data-theme] {
+  --jf-palette-primary-main: #ff4f00 !important; --jf-palette-primary-mainChannel: 255 79 0 !important;
+  --jf-palette-primary-dark: #ff7a3d !important; --jf-palette-primary-light: #ff7a3d !important;
+  --jf-palette-primary-contrastText: #0b0b0c !important;
+  --jf-palette-secondary-main: #ff7a3d !important; --jf-palette-secondary-mainChannel: 255 122 61 !important;
+  --jf-palette-secondary-dark: #ff9b6b !important; --jf-palette-secondary-contrastText: #0b0b0c !important;
+  --jf-palette-text-primary: #efece6 !important; --jf-palette-text-primaryChannel: 239 236 230 !important;
+  --jf-palette-text-secondary: #b3afa7 !important; --jf-palette-text-secondaryChannel: 179 175 167 !important;
+  --jf-palette-background-default: #0b0b0c !important; --jf-palette-background-defaultChannel: 11 11 12 !important;
+  --jf-palette-background-paper: #151516 !important; --jf-palette-background-paperChannel: 21 21 22 !important;
+  --jf-palette-background-defaultImage: none !important;
+  --jf-palette-AppBar-defaultBg: #0b0b0c !important; --jf-palette-AppBar-transparentBg: rgba(11, 11, 12, .6) !important;
+  --jf-palette-AppBar-gradient: none !important;
+  --jf-palette-Button-inheritContainedBg: #232325 !important; --jf-palette-Button-inheritContainedHoverBg: #323235 !important;
+  --jf-palette-FilledInput-bg: #1c1c1e !important; --jf-palette-FilledInput-borderColor: #77736c !important;
+  --jf-palette-SnackbarContent-bg: #232325 !important; --jf-palette-SnackbarContent-color: #efece6 !important;
+  --jf-card-borderRadius: .6em !important;
+}
+
+/* The bar at the top melts into the picture instead of sitting on it. */
+header.MuiAppBar-root { background: transparent !important; box-shadow: none !important; border-bottom: 0 !important; }
+header.MuiAppBar-root::before {
+  content: ""; position: absolute; inset: 0 0 -28px; z-index: -1; pointer-events: none;
+  background: linear-gradient(180deg, rgba(11, 11, 12, .94) 0%, rgba(11, 11, 12, .7) 60%, rgba(11, 11, 12, 0) 100%);
+}
+
+/* Rows: larger titles, tighter letters. */
+.sectionTitle { font-size: 1.4em; font-weight: 650; letter-spacing: -.012em; color: #efece6; }
+.verticalSection { margin-bottom: 1.3em; }
+.cardText-first { font-weight: 500; color: #efece6; }
+
+/* One zoom, on the frame of the poster only. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .card .cardScalable { transition: transform .28s cubic-bezier(.2, .8, .2, 1), box-shadow .28s ease; }
+  .card:hover .cardScalable { transform: scale(1.03); box-shadow: 0 14px 30px rgba(0, 0, 0, .55); }
+}
+
+/* Where you are with the keyboard or the remote: a line, not only a color. */
+.card:focus .cardScalable, .card:focus-visible .cardScalable, .show-focus .card:focus .cardScalable { outline: 3px solid #efece6; outline-offset: 3px; }
+.emby-button:focus-visible, .paper-icon-button-light:focus-visible, .emby-tab-button:focus-visible, .listItem:focus-visible,
+.MuiButtonBase-root:focus-visible { outline: 3px solid #efece6 !important; outline-offset: 2px; }
+.emby-tab-button-active { color: #efece6 !important; text-decoration: underline; text-decoration-color: #ff4f00; text-decoration-thickness: 3px; text-underline-offset: 9px; }
+.button-link { color: #ff7a3d; }
+
+@media (max-width: 600px) { .sectionTitle { font-size: 1.2em; } .verticalSection { margin-bottom: 1em; } }

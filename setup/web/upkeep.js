@@ -377,10 +377,23 @@ function tool(one) {
       el("button", { type: "button", class: "small", id: `tool-${one.id}`, "aria-label": `${on ? t("Retirer", "Remove") : t("Ajouter", "Add")} ${one.name}`, onclick: change }, on ? t("Retirer", "Remove") : t("Ajouter", "Add"))));
 }
 
+/* The colors of Joopin's Lab in Jellyfin (and Portainer): optional. */
+function dress() {
+  const on = kept.look === true;
+  return fold("look", t("Habillage Joopin's Lab", "Joopin's Lab look"),
+    el("div", { class: "line" }, el("p", {}, t("Fond noir et boutons orange dans Jellyfin, comme ici. Portainer passe en mode sombre. Tes propres réglages de style sont gardés.",
+      "Black background and orange buttons in Jellyfin, like here. Portainer goes dark. Your own style settings are kept.")),
+      kept.look === null ? el("p", { class: "hint" }, t("Jellyfin ne répond pas.", "Jellyfin does not answer."))
+        : el("button", { type: "button", class: "small", onclick: () => confirm({
+          title: on ? t("Retirer l'habillage ?", "Remove the look?") : t("Mettre l'habillage ?", "Apply the look?"), password: true, go: on ? t("Retirer", "Remove") : t("Appliquer", "Apply"),
+          text: t("Recharge la page de Jellyfin pour voir le résultat.", "Reload the Jellyfin page to see the result."), body: { what: "look", on: !on } }) }, on ? t("Retirer", "Remove") : t("Appliquer", "Apply"))));
+}
+
 function toolbox() {
   const lead = t("Ajoute seulement ce qui te sert. Tout se branche tout seul.", "Add only what you need. Everything connects by itself.");
   if (!kept.on) {
-    return [el("h1", {}, t("Outils", "Tools")), el("p", { class: "lead" }, t("Pour ajouter ou retirer un outil, relance l'installation dans le dossier du projet.", "To add or remove a tool, run the installation again in the project folder.")), command("./install.sh")];
+    return [el("h1", {}, t("Outils", "Tools")), el("p", { class: "lead" }, t("Pour ajouter ou retirer un outil, relance l'installation dans le dossier du projet.", "To add or remove a tool, run the installation again in the project folder.")), command("./install.sh"),
+      el("section", { class: "part folds" }, dress())];
   }
   const job = kept.job;
   if (job?.state === "running" && job.steps.length > 0) return [el("h1", {}, t("Je m'en occupe", "Working on it")), progress(job)];
@@ -395,7 +408,8 @@ function toolbox() {
           const one = info.catalogue.find((item) => item.id === id);
           return el("div", { class: "line" }, el("p", {}, one.name), el("button", { type: "button", class: "small", onclick: () => confirm({ title: t(`Supprimer les réglages de ${one.name} ?`, `Delete the settings of ${one.name}?`), password: true, go: t("Supprimer", "Delete"),
             text: t("Tes fichiers (livres, musique) ne sont pas touchés.", "Your files (books, music) are not touched."), body: { what: "job", action: "forget", tool: id } }) }, t("Supprimer ses réglages", "Delete its settings")));
-        }))),
+        })),
+      dress()),
   ];
 }
 

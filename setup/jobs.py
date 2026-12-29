@@ -8,6 +8,7 @@ replaces both of them while it runs.
 """
 
 import concurrent.futures
+import contextlib
 import io
 import json
 import os
@@ -177,9 +178,14 @@ class Job:
         while True:
             down = [name for name in services if not self.engine.running(name)]
             problems = [*down, *([] if down else self.stack().check())]
-            if not problems or time.monotonic() > deadline:
+            if not problems or time.monotonic() > deadline or any(map(self.falling, down)):
                 return problems
             time.sleep(5)
+
+    def falling(self, name):
+        """Docker has restarted it again and again: waiting longer is useless."""
+        found = self.engine.container(name)
+        return bool(found) and found.get("RestartCount", 0) >= 8 and not self.engine.running(name)
 
     def note(self, stage, **more):
         """What is written before each risky moment, to survive a power cut."""
@@ -609,6 +615,22 @@ class Job:
 
     # ---- Optional tools ----
 
+    def sync_quality(self):
+        """Recyclarr downloads the quality guides from GitHub when it starts,
+        and does not answer before that. A fresh start mends a failed download."""
+        for left in (2, 1, 0):
+            for _ in range(50):
+                state = (self.engine.container("recyclarr") or {}).get("State", {})
+                if state.get("Health", {}).get("Status") != "starting":
+                    break
+                time.sleep(1)
+            code, _ = self.engine.execute("recyclarr", ["recyclarr", "sync"], timeout=300)
+            if code == 0:
+                return
+            if left:
+                self.compose("restart", "--timeout", "5", "recyclarr")
+        raise StepError("Les réglages de qualité n'ont pas pu être appliqués.", "The quality settings could not be applied.")
+
     def do_options(self):
         """Adds or removes optional tools. Your files and settings stay."""
         before = tools.chosen(self.env.get("COMPOSE_PROFILES", tools.INCLUDED))
@@ -633,8 +655,11 @@ class Job:
             self.compose("up", "-d")
             for tool in removed:
                 self.remove_tool(tool)
+            if "music" in removed:
+                with contextlib.suppress(ApiError, OSError):
+                    self.stack().unlink_lidarr()
             if "recyclarr" in added:
-                self.engine.execute("recyclarr", ["recyclarr", "sync"], timeout=300)
+                self.sync_quality()
             self.step("options", "done")
             problems = self.all_good(services, [])
         except (StepError, EngineError, ApiError, OSError) as error:

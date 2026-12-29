@@ -66,15 +66,15 @@ INCLUDED = {
 EXTRAS = {
     "reading": Tool(
         "Lire + Kavita", ("lire", "kavita"),
-        "Pour lire sur tablette, téléphone ou ordinateur.", "For reading on a tablet, phone or computer.", 490, 1000,
+        "Pour lire sur tablette, téléphone ou ordinateur.", "For reading on a tablet, phone or computer.", 530, 985,
         ("manga", "comics", "books"), docs="https://github.com/Joopinhontas/lire"),
     "audiobookshelf": Tool(
         "Audiobookshelf", ("audiobookshelf",),
-        "Pour la voiture, le train ou le soir. Applications mobiles.", "For the car, the train or the evening. Mobile apps.", 75, 653,
+        "Pour la voiture, le train ou le soir. Applications mobiles.", "For the car, the train or the evening. Mobile apps.", 120, 653,
         ("audiobooks", "podcasts"), docs="https://www.audiobookshelf.org/docs/"),
     "music": Tool(
         "Lidarr + Navidrome", ("navidrome", "lidarr"),
-        "Pour ceux qui ont une collection d'albums.", "For people who own a collection of albums.", 110, 784,
+        "Pour ceux qui ont une collection d'albums.", "For people who own a collection of albums.", 130, 784,
         ("music",), docs="https://www.navidrome.org/docs/"),
     "portainer": Tool(
         "Portainer", ("portainer",),

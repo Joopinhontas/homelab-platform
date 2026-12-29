@@ -153,12 +153,13 @@ function keyRow(name, value) {
 
 const commands = () => [
   [t("Aller dans le dossier du projet, à faire en premier", "Go to the project folder, always first"), `cd "${sheet.project}"`],
-  [t("Mettre à jour les applications", "Update the apps"), "docker compose pull && docker compose up -d"],
+  [t("Mettre à jour les applications", "Update the apps"), "./install.sh --update"],
   [t("Arrêter", "Stop"), "docker compose stop"],
   [t("Démarrer", "Start"), "docker compose up -d"],
   [t("Relancer une application", "Restart one app"), "docker compose restart radarr"],
   [t("Voir le journal d'une application", "Read the log of an app"), "docker compose logs --tail 100 radarr"],
-  [t("Sauvegarder les réglages (garde ce fichier pour toi, il contient tes clés)", "Back up the settings (keep this file private, it holds your keys)"), BACKUP],
+  [t("Sauvegarder les réglages (garde ce fichier pour toi, il contient tes clés)", "Back up the settings (keep this file private, it holds your keys)"), "./install.sh --task backup"],
+  [t("Revenir à la version d'avant la mise à jour", "Go back to the version before the update"), "./install.sh --undo"],
   [t("Changer une réponse de l'installation", "Change an answer of the installation"), "./install.sh"],
 ];
 
@@ -222,6 +223,7 @@ function block(item) {
   if (typeof item === "string") return el("p", {}, rich(item));
   if (item.title) return el("h2", {}, item.title);
   if (item.run) return command(item.run);
+  if (item.shot) return picture(item.shot);
   if (item.note) return el("p", { class: "note" }, el("b", {}, t("À savoir : ", "Good to know: ")), rich(item.note));
   return el(item.steps ? "ol" : "ul", {}, (item.steps || item.list).map((line) => el("li", {},
     [line].flat().map((part) => (typeof part === "string" ? el("p", {}, rich(part)) : block(part))))));

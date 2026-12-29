@@ -393,7 +393,7 @@ def find_orphans(job, asked):
 def group_of(path, root):
     """The folder of one download: root/movies/Name, or root/Name."""
     parts = os.path.relpath(path, root).split(os.sep)
-    depth = 2 if parts[0] in ("movies", "tv-shows", "radarr", "sonarr", "incomplete") and len(parts) > 1 else 1
+    depth = 2 if parts[0] in ("movies", "tv-shows", "music", "radarr", "sonarr", "incomplete") and len(parts) > 1 else 1
     return os.path.join(root, *parts[:depth])
 
 

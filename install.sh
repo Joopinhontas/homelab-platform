@@ -467,6 +467,8 @@ do_up() {
   printf '[%s]\n' "$list" >"$ROOT/state/shown/tools.json" # read by the dashboard
   if [ "$(id -u)" = 0 ]; then chown "$OWNER" "$ROOT/state/shown/tools.json"; fi
   compose up -d --remove-orphans || return 1
+  # They read their files at their start: a second run may bring new ones.
+  case "$(saved COMPOSE_PROFILES)" in *keeper*) compose restart -t 3 dashboard keeper ;; *) compose restart -t 3 dashboard ;; esac
   # The assistant joins the apps, to talk to them by name.
   $DOCKER network connect "$NETWORK" "$ASSISTANT" 2>/dev/null || true
 }
@@ -481,7 +483,28 @@ do_options() {
   job options "{\"tools\": [$list]}"
 }
 
-do_recyclarr() { compose exec -T recyclarr recyclarr sync; }
+do_login() { # Lire takes a hash of your password: see setup/lire_login.py
+  local name hashed
+  { read -r name; read -r hashed; } <<<"$1"
+  compose exec -T lire python -c "$(cat "$ROOT/setup/lire_login.py")" "$name" "$hashed"
+}
+
+do_recyclarr() {
+  # Recyclarr downloads the quality guides from GitHub when it starts, and does
+  # not answer before that. When the download fails, a fresh start mends it.
+  local attempt second
+  for attempt in 1 2 3; do
+    for ((second = 0; second < 50; second++)); do
+      case "$(docker inspect --format '{{.State.Health.Status}}' recyclarr 2>/dev/null)" in
+        starting) sleep 1 ;;
+        *) break ;;
+      esac
+    done
+    if compose exec -T recyclarr recyclarr sync; then return 0; fi
+    if [ "$attempt" -lt 3 ]; then compose restart --timeout 5 recyclarr; fi
+  done
+  return 1
+}
 
 do_vainfo() {
   compose exec -T jellyfin /usr/lib/jellyfin-ffmpeg/vainfo --display drm --device /dev/dri/renderD128
@@ -494,7 +517,7 @@ serve_request() {
   argument="$(cat "$RUN/argument" 2>/dev/null || true)"
   rm -f "$RUN/request" "$RUN/argument"
   case "$word" in
-    folders | folders_make | files | inspect | state | pull | up | options | recyclarr | vainfo) ;;
+    folders | folders_make | files | inspect | state | pull | up | options | login | recyclarr | vainfo) ;;
     *) return 0 ;;
   esac
   # In a subshell of its own, so that the first command that fails stops it.

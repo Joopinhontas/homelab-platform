@@ -151,6 +151,9 @@ services:
       RECYCLARR_API_KEY: ${RECYCLARR_API_KEY:?Run ./install.sh first}
       RADARR_API_KEY: ${RADARR_API_KEY}
       SONARR_API_KEY: ${SONARR_API_KEY}
+      # Give up a download that stalls, instead of waiting for it for ever.
+      GIT_HTTP_LOW_SPEED_LIMIT: 1000
+      GIT_HTTP_LOW_SPEED_TIME: 20
     volumes:
       - ./config/recyclarr:/config
 
@@ -228,7 +231,7 @@ services:
       NAVIDROME_PORT: ${NAVIDROME_PORT:-4533}
       PORTAINER_PORT: ${PORTAINER_PORT:-9000}
       LIDARR_API_KEY: ${LIDARR_API_KEY:-}
-      LIRE_PASSWORD: ${LIRE_PASSWORD:-}
+      PORTAINER_TOKEN: ${PORTAINER_TOKEN:-}
       STATE_DIR: /state
     volumes:
       - ./setup:/app:ro
@@ -290,6 +293,7 @@ services:
     environment:
       TZ: ${TZ:-Etc/UTC}
       RELEASE_LANG: ${SETUP_LANG:-en}
+      # A first login that nobody knows: yours takes its place (setup/lire_login.py).
       LIRE_ADMIN: setup
       LIRE_PASSWORD: ${LIRE_PASSWORD:-}
       SESSION_SECRET: ${LIRE_SECRET:-}
@@ -300,6 +304,11 @@ services:
       COMICS_SAVE_ROOT: /data/media/comics
       KAVITA_MANGA_ROOT: /library/manga
       KAVITA_COMICS_ROOT: /library/comics
+      BOOKS_SAVE_ROOT: /data/media/books
+      MAGAZINES_SAVE_ROOT: /data/media/magazines
+      KAVITA_BOOKS_ROOT: /library/books
+      # Where the "read" buttons send your browser.
+      KAVITA_PUBLIC_URL: http://${LAN_IP:-localhost}:${KAVITA_PORT:-5000}
     volumes:
       - ./config/lire:/state
       - ${DATA_DIR:-./data}/media/manga:/library/manga
@@ -369,6 +378,8 @@ services:
     container_name: navidrome
     user: ${PUID:-1000}:${PGID:-1000}
     read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
     cap_drop:
       - ALL
     security_opt:
@@ -397,6 +408,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    environment:
+      # Only who knows it can create the first account: nobody gets there before you.
+      PORTAINER_SETUP_TOKEN: ${PORTAINER_TOKEN:-}
     volumes:
       - ./config/portainer:/data
       - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock

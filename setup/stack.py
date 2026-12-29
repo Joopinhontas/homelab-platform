@@ -800,6 +800,12 @@ class Stack:
 
     # ---- Final check ----
 
+    def unlink_lidarr(self):
+        """Once Lidarr is gone, Prowlarr must stop calling it."""
+        for app in self.prowlarr("GET", "/applications"):
+            if app["implementation"] == "Lidarr":
+                self.prowlarr("DELETE", f"/applications/{app['id']}")
+
     def check(self):
         """Asks each app to test its own links. Returns the broken ones."""
         broken = []
@@ -808,7 +814,7 @@ class Stack:
             try:
                 if action() is False:
                     broken.append(label)
-            except (ApiError, StepError, OSError, KeyError, StopIteration):
+            except (ApiError, StepError, OSError, KeyError, TypeError, ValueError, StopIteration):
                 broken.append(label)
 
         def testall(api, path):
@@ -818,7 +824,18 @@ class Stack:
         test("Sonarr > qBittorrent", lambda: testall(self.sonarr, "/downloadclient"))
         test("Radarr > Jellyfin", lambda: testall(self.radarr, "/notification"))
         test("Sonarr > Jellyfin", lambda: testall(self.sonarr, "/notification"))
-        test("Prowlarr > Radarr, Sonarr", lambda: testall(self.prowlarr, "/applications"))
+
+        def applications():
+            """Lidarr counts only while it is installed."""
+            try:
+                answer = self.prowlarr("POST", "/applications/testall")
+            except ApiError as error:  # one failure is enough for a 400, with the details inside
+                answer = json.loads(error.body)
+            results = {item["id"]: item["isValid"] for item in answer}
+            return all(results.get(app["id"]) for app in self.prowlarr("GET", "/applications")
+                       if app["implementation"] != "Lidarr" or "music" in self.tools)
+
+        test("Prowlarr > Radarr, Sonarr", applications)
         test("Prowlarr > FlareSolverr", lambda: testall(self.prowlarr, "/indexerproxy"))
 
         def bazarr():
