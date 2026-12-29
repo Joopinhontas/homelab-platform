@@ -138,8 +138,8 @@ class Engine:
                 return None
             raise
 
-    def pull(self, name, tries=(3, 10, 30, 0)):
-        """Registries sometimes refuse for a few seconds: tries again, slower."""
+    def pull(self, name, tries=(3, 5, 8, 12, 20, 30, 40, 0)):
+        """Registries sometimes refuse for a minute or two: tries again, slower."""
         place, tag = split(name)
         for pause in tries:
             try:

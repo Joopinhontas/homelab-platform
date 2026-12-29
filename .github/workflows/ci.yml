@@ -110,3 +110,22 @@ jobs:
       - name: Logs
         if: failure()
         run: docker ps -a && docker compose logs --tail 40
+
+  # Every optional tool: added, connected, then the installer run once more.
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ARR_USERNAME: alex
+      ARR_PASSWORD: Pop"corn $1 %=
+      ARR_TOOLS: bazarr,recyclarr,unpackerr,flaresolverr,keeper,reading,audiobookshelf,music,portainer
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./install.sh --yes --lang en
+      - run: setup/tests/e2e.sh tools
+      - name: Run again
+        run: ./install.sh --yes --lang fr
+      - run: setup/tests/e2e.sh tools
+      - name: Logs
+        if: failure()
+        run: docker ps -a && docker compose --profile '*' logs --tail 40
