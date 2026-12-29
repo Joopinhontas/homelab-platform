@@ -8,13 +8,16 @@
 #   undo       puts everything back
 #   apply, expire   run by the system itself, never by you
 #
+# The copy in /usr/local/lib/arr-stack needs no project and no option: "undo" and
+# "confirm" work there when this folder is gone, or back to an older version.
+#
 # What changes is written in ansible/roles/hardening. This file only prepares the
 # way back before, and takes it when nobody confirms: after the delay, after a
 # restart, after a cut. It needs neither Ansible nor the network for that.
 set -uo pipefail
 
 KEPT=/var/lib/arr-stack/protect    # the files from before, for root only
-LIB=/usr/local/lib/arr-stack       # a copy of this script, so that nobody else can change it
+LIB=/usr/local/lib/arr-stack       # a copy of this script, so that nobody else can change it, and that outlives the project
 UNITS=/etc/systemd/system
 WATCHED=(/etc/ssh/sshd_config /etc/ssh/sshd_config.d /etc/ufw /etc/default/ufw /etc/fail2ban /etc/apt/apt.conf.d)
 SERVICES=(ufw.service fail2ban.service unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer)
@@ -683,6 +686,7 @@ start() {
     count="$(changed_count "$KEPT/check")"
     if [ "$count" = 0 ]; then
       say "[ok] Déjà en place. Rien à changer." "[ok] Already in place. Nothing to change."
+      put project "$PROJECT"
       publish on
       return 0
     fi
@@ -690,6 +694,11 @@ start() {
   fi
   if ssh_there; then prove_key; fi
   list_changes
+  if [ "$(get state)" = on ]; then # there is only one copy of the files: the one from before the first time
+    say "Attention : cette fois aussi, il faudra confirmer dans les $((DELAY / 60)) minutes. Sinon, tout revient comme avant la PREMIÈRE protection : ton serveur n'en aura plus aucune.
+" "Careful: this time too, you will have to confirm within $((DELAY / 60)) minutes. If not, everything goes back to before the FIRST protection: your server will have none left.
+"
+  fi
   agree "D'accord ?" "Do you agree?" || die "Rien n'a été changé." "Nothing was changed."
 
   mkdir -p "$KEPT" "$LIB" || exit 1
@@ -742,8 +751,10 @@ Then run this command again in it."
   disarm
   publish on
   say "[ok] Confirmé. Ton serveur est protégé.
-Pour revenir en arrière un jour : ./install.sh --protect --undo" "[ok] Confirmed. Your server is protected.
-To go back one day: ./install.sh --protect --undo"
+Pour revenir en arrière un jour : ./install.sh --protect --undo
+Si ce dossier n'est plus là : sudo $LIB/protect.sh undo" "[ok] Confirmed. Your server is protected.
+To go back one day: ./install.sh --protect --undo
+If this folder is gone: sudo $LIB/protect.sh undo"
 }
 
 undo() {
@@ -781,6 +792,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 CHANGED_SINCE=()
+if [ -z "$PROJECT" ]; then load; fi  # the copy, started by hand
 case "$command" in
   start | confirm | undo | apply | expire) "$command" ;;
   test-key)

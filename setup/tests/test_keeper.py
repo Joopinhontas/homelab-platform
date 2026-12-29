@@ -423,10 +423,10 @@ class UndoingTheProject(Folder):
         job.room = lambda more=0: None
         return job
 
-    def update(self, by_1_1=True):
+    def update(self, by_1_1=True, **more):
         """1.0.0 to 1.1.0: new files, and an app that converts its database."""
         before = {"docker-compose.yml": (b"lire:3.3", 0o644), "VERSION": (b"1.0.0", 0o644)}
-        after = {"docker-compose.yml": (b"lire:3.5", 0o644), "VERSION": (b"1.1.0", 0o644), "docker-compose.new.yml": (b"new", 0o644)}
+        after = {"docker-compose.yml": (b"lire:3.5", 0o644), "VERSION": (b"1.1.0", 0o644), "docker-compose.new.yml": (b"new", 0o644), **more}
         job = self.job("project")
         job.compare = lambda version: ([], before, after)
         with mock.patch.object(release, "latest", lambda: {"version": "1.1.0", "newer": True}):
@@ -461,6 +461,27 @@ class UndoingTheProject(Folder):
         self.assertEqual(store.load("shown/undo.json")["changed"], ["lire"])
         self.check_all_back("lire")
         self.assertEqual(self.read("config/radarr/radarr.db"), "mine")
+
+    def test_the_protection_outlives_the_version_that_knows_it(self):
+        self.update(**{"scripts/protect.sh": (b"#!/bin/bash", 0o755)})
+        now = {"why": "", "when": 1, "key": 1, "port": 22, "exceptions": 0, "done": ["ssh", "firewall"]}
+        # Not confirmed yet: the older version could not do it.
+        store.save("shown/protect.json", {**now, "state": "waiting", "until": time.time() + 300})
+        self.assertFalse(self.job("undo").run())
+        self.assertIn("Confirm it", store.load("shown/history.json")[0]["message"]["en"])
+        self.assertEqual(self.read("VERSION"), "1.1.0")
+        # In place: it stays, and the command that still works is given.
+        store.save("shown/protect.json", {**now, "state": "on", "until": 0})
+        self.assertTrue(self.job("undo").run())
+        self.assertEqual(self.read("VERSION"), "1.0.0\n")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "scripts/protect.sh")))
+        for words in store.load("shown/history.json")[0]["message"].values():
+            self.assertIn("sudo /usr/local/lib/arr-stack/protect.sh undo", words)
+
+    def test_no_word_about_a_protection_that_is_not_there(self):
+        self.update(**{"scripts/protect.sh": (b"#!/bin/bash", 0o755)})
+        self.assertTrue(self.job("undo").run())
+        self.assertNotIn("protect", store.load("shown/history.json")[0]["message"]["en"])
 
     def test_the_apps_right_after_are_part_of_it(self):
         self.update()

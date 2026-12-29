@@ -345,7 +345,7 @@ function upkeep() {
       fold("backups", t("Revenir en arrière", "Go back"),
         undo ? el("div", { class: "line" }, el("p", {}, wayBack(undo)),
           el("button", { type: "button", class: "small", onclick: () => confirm({ title: t("Revenir à la version d'avant ?", "Go back to the version from before?"), password: true, go: t("Revenir en arrière", "Go back"),
-            text: undo.from ? t(`Tout redevient comme avant la version ${undo.to}. Ce qu'elle a ajouté est retiré, comme la surveillance. Tes films et séries ne bougent pas.`, `Everything becomes as it was before version ${undo.to}. What it added is removed, such as monitoring. Your movies and shows do not move.`)
+            text: undo.from ? t(`Tout redevient comme avant la version ${undo.to}. Ce qu'elle a ajouté est retiré, comme la surveillance. Tes films et séries ne bougent pas.`, `Everything becomes as it was before version ${undo.to}. What it added is removed, such as monitoring. Your movies and shows do not move.`) + (["on", "waiting"].includes(kept.more?.protect?.state) ? t(" La protection du serveur, elle, reste en place.", " The protection of the server stays in place.") : "")
               : t("Les anciennes applications et leurs réglages reviennent. Tes films et séries ne bougent pas.", "The older apps and their settings come back. Your movies and shows do not move."), body: { what: "job", action: "undo" } }) }, t("Revenir en arrière", "Go back")))
           : el("p", { class: "hint" }, t("Aucune mise à jour à annuler.", "No update to undo.")),
         el("p", { class: "name" }, t("Sauvegardes des réglages", "Backups of the settings")),

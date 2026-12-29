@@ -71,8 +71,9 @@ The dashboard then shows the commands to type yourself.
   log of SSH. Without a confirmation from a new connection, everything goes back.
 - The way back is a copy of `scripts/protect.sh` that belongs to root, with the
   files from before in `/var/lib/arr-stack`, readable by root only.
-- Ansible runs in a privileged container without network, removed at the end. Each
-  of its files is checked by its fingerprint before.
+- Ansible runs in a privileged container without network, removed at the end. Its
+  packages are checked by their fingerprint once, when they are downloaded into
+  `state/ansible`, not at each run.
 - As with any `sudo`, whoever can edit this folder can change what it runs.
 
 ### Updates of this project

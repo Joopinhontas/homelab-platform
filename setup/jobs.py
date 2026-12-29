@@ -21,6 +21,7 @@ import traceback
 
 import backup
 import checkup
+import further
 import https
 import monitoring
 import release
@@ -685,7 +686,12 @@ class Job:
             raise StepError("Il n'y a rien à annuler.", "There is nothing to undo.")
         changed, files = last["changed"], last.get("files")
         self.can_go_back(last)
-        self.memo.update(last, known=[])
+        # Its settings belong to the computer, not to these files: they stay.
+        kept = files and "scripts/protect.sh" in json.loads(self.archived(files, ".added")) and further.protection()
+        if kept and kept["state"] == "waiting" and kept["until"] > time.time():
+            raise StepError("La protection du serveur attend ta confirmation, et l'ancienne version ne la connaît pas. Confirme-la, ou attends 10 minutes. Rien n'a été changé.",
+                            "The protection of the server waits for you to confirm, and the older version does not know it. Confirm it, or wait 10 minutes. Nothing was changed.")
+        self.memo.update(last, known=[], guarded=bool(kept) and kept["state"] == "on")
         self.note("undo")
         self.step("restore", "running" if changed else "skipped")
         newer = self.images_now(changed)
@@ -717,15 +723,19 @@ class Job:
         store.drop("private/previous.json")
         store.drop("shown/undo.json")
         self.refresh()
+        stays = ("", "")
+        if self.memo.get("guarded"):
+            stays = (f" La protection du serveur reste en place. Pour la retirer, dans un terminal : {further.UNPROTECT}",
+                     f" The protection of the server stays in place. To remove it, in a terminal: {further.UNPROTECT}")
         if problems:
-            return self.close("broken", both("L'ancienne version est revenue, mais une liaison ne répond pas.",
-                                             "The older version is back, but a connection does not answer."), problems)
+            return self.close("broken", both("L'ancienne version est revenue, mais une liaison ne répond pas." + stays[0],
+                                             "The older version is back, but a connection does not answer." + stays[1]), problems)
         if files:
             fr, en = f"La version {last['from']} est revenue.", f"Version {last['from']} is back."
             if self.memo.get("unnamed"):  # it does not know how to keep it
                 fr += f" Elle ne connaît pas le HTTPS : {self.memo['unnamed']} a été retiré."
                 en += f" It does not know HTTPS: {self.memo['unnamed']} was removed."
-            return self.close("done", both(fr, en))
+            return self.close("done", both(fr + stays[0], en + stays[1]))
         return self.close("done", both("L'ancienne version est revenue.", "The older version is back."))
 
     def can_go_back(self, last):

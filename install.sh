@@ -76,12 +76,13 @@ To go further (the same as in the dashboard):
                   known flaws of the apps too (230 MB to download, 1.9 GB of disk,
                   deleted at the end)
   --protect       SSH with a key only, a firewall that keeps the apps for your
-                  home, and the security fixes at night. Shows the changes and
+                  home, and the security fixes every day. Shows the changes and
                   asks first. Everything goes back to before if you do not run
                   --protect --confirm from a new connection within 10 minutes.
                   --protect --test-key only checks that your key works
   --protect --undo
-                  put everything back, even months later
+                  put everything back, even months later. Without this folder:
+                  sudo /usr/local/lib/arr-stack/protect.sh undo
   --monitoring    add the charts, the logs and the alerts. Run it again to put
                   your password back in Grafana
   --no-monitoring remove them. The measurements are kept: add --delete to

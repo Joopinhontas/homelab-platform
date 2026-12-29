@@ -78,9 +78,10 @@ It only runs from the terminal: neither the page nor the keeper can start it. It
 - **Who is at home:** the private addresses (10/8, 172.16/12, 192.168/16, fc00::/7, link-local) and those of Tailscale (100.64/10). An IPv6 address given by your provider does not count: at home, open the apps with the usual address. The list is in `ansible/roles/hardening/defaults/main.yml`.
 - **What stays open to everyone:** SSH, on the ports it already uses, and the port of the downloads when qBittorrent opens it without a VPN. An app that you had opened on your router stops answering from outside: use a tunnel.
 - **What it leaves alone:** the port of SSH, your `Match` blocks (it tells you if one still takes a password), your ufw rules, your lines in `DOCKER-USER`.
+- **It does not depend on this folder.** Moved, deleted, or back to an older version that does not know `--protect`: the protection stays, and `sudo /usr/local/lib/arr-stack/protect.sh undo` always removes it.
 - **It stops, and changes nothing,** when it sees no key, another firewall (firewalld, nftables, netfilter-persistent), Docker in nftables mode or without its rules, or another system.
 
-Ansible is not installed on the computer: `scripts/ansible.sh` runs it in a container, with every file checked by its fingerprint.
+Ansible is not installed on the computer: `scripts/ansible.sh` runs it in a container, with its packages checked by their fingerprint when they are downloaded.
 
 ```bash
 scripts/ansible.sh --check --diff   # shows what would change, changes nothing

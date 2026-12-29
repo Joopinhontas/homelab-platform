@@ -61,6 +61,10 @@ Do you agree? [y/N]""",
 }
 
 
+# Works without this project: its copy belongs to the system.
+UNPROTECT = "sudo /usr/local/lib/arr-stack/protect.sh undo"
+
+
 def protection():
     """Written by scripts/protect.sh, as administrator. The page can only read it."""
     now = store.load("shown/protect.json") or {"state": "off"}
