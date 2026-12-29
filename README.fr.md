@@ -359,6 +359,7 @@ Ce projet ne fait que relier le travail des autres :
 [Lidarr](https://github.com/Lidarr/Lidarr),
 [Navidrome](https://github.com/navidrome/navidrome),
 [Portainer](https://github.com/portainer/portainer),
+[ElegantFin](https://github.com/lscambo13/ElegantFin),
 les images de [LinuxServer.io](https://www.linuxserver.io) et les [TRaSH Guides](https://trash-guides.info).
 Aucun n'est affilié à ce dépôt.
 
