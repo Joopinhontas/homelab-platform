@@ -185,6 +185,7 @@ dialog .actions { flex-direction: row-reverse; justify-content: flex-start; }
 .addresses, .alerts, .passed + .points { margin-top: 0.9rem; }
 .reading main > .lead + .command { max-width: 40rem; margin-top: 1.4rem; }
 .command + .hint { margin-top: 0.7rem; }
+.folds .command + p { margin-top: 1.4rem; }
 .outcome > h2 + p { margin-top: 0.5rem; }
 .reading form { max-width: 40rem; }
 .reading legend { margin-bottom: 0.6rem; }
