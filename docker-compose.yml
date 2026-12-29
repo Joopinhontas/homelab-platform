@@ -280,7 +280,7 @@ services:
   lire:
     <<: *common
     profiles: [reading]
-    image: ghcr.io/joopinhontas/lire:3.3.0
+    image: ghcr.io/joopinhontas/lire:3.5.0
     container_name: lire
     user: ${PUID:-1000}:${PGID:-1000}
     read_only: true

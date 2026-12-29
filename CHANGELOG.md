@@ -2,6 +2,17 @@
 
 What each version changes for you. Ce que chaque version change pour toi.
 
+## 1.0.1
+
+### New
+
+- **Lire 3.5** replaces 3.3 in the optional reading tools. New: send your reading to AniList, find the other series of the same universe, and tick the volumes you already own on paper. Your library and your requests are kept.
+
+### Better
+
+- **Downloads are more patient.** When the servers that hold the apps refuse for a minute or two, the installation and the updates wait and try again instead of stopping.
+- **Every optional tool is now tested automatically** before each release: installed, connected, then checked, login included.
+
 ## 1.0.0
 
 The first release: a media library that a beginner can install with one command.
