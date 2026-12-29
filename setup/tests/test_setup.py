@@ -292,6 +292,25 @@ class Guides(unittest.TestCase):
         self.assertLessEqual(set(re.findall(r"\]\(#([a-z]+)\)", text)), known)
         self.assertLessEqual(set(re.findall(r"(?<!\$)\{([a-z]+)\}", text)), set(dashboard.APPS))
 
+    def test_pictures(self):
+        def text(name):
+            with open(os.path.join(pages.WEB, name), encoding="utf-8") as handle:
+                return handle.read()
+        shots = json.loads(text("shots.js").split("const SHOTS = ", 1)[1].rstrip().rstrip(";"))
+        with open(os.path.join(pages.WEB, "..", "guide.py"), encoding="utf-8") as handle:
+            lessons = set(re.findall(r'shot="([a-z-]+)"', handle.read()))
+        used = set(re.findall(r'shot: "([a-z-]+)"', text("guides.js"))) | lessons
+        self.assertEqual(used, set(shots), "every picture is used, every name exists")
+        files = set()
+        for one in shots.values():
+            self.assertRegex(one["app"], r"^[A-Za-z]+ \d")
+            for lang in ("fr", "en"):
+                self.assertTrue(one[lang]["alt"] and one[lang]["legend"] and one[lang]["width"] and one[lang]["height"])
+                files.add(one[lang]["file"])
+        there = {name for name in os.listdir(pages.WEB) if name.endswith(".webp")}
+        self.assertEqual(files, there)
+        self.assertLess(sum(os.path.getsize(os.path.join(pages.WEB, name)) for name in there), 4_000_000)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,7 +20,8 @@ const url = (app, rest = "") => `http://${HOST}:${at[app]}${rest}`;
 const wait = (ms) => new Promise((go) => setTimeout(go, ms));
 
 /* Each picture: the app, the page, what to do there, and what to frame.
-   `marks` gives, in order, what the numbers 1, 2, 3 of the caption show. */
+   `above` keeps only that many pixels over the first frame, to leave a poster
+   out. `marks` gives, in order, what the numbers 1, 2, 3 of the caption show. */
 const PICTURES = [
   { id: "prowlarr-add", app: "prowlarr", page: "/", marks: (p, l) => [p.locator("button, a").filter({ hasText: l === "fr" ? /^Ajouter un indexeur$/ : /^Add Indexer$/ }).first()],
     fr: "Prowlarr, page Indexeurs : le bouton « Ajouter un indexeur » est en haut à gauche.", en: "Prowlarr, Indexers page: the \"Add Indexer\" button is at the top left.",
@@ -35,14 +36,14 @@ const PICTURES = [
   { id: "radarr-client", app: "radarr", page: "/settings/downloadclients", marks: (p) => [p.locator('[class*="addDownloadClient"]').first()],
     fr: "Radarr, page des clients de téléchargement : une grande carte avec un signe plus.", en: "Radarr, Download Clients page: a large card with a plus sign.",
     legend: { fr: ["La carte + ajoute un client"], en: ["The + card adds a client"] } },
-  { id: "radarr-import", app: "radarr", page: "/add/import", size: [1180, 900],
+  { id: "radarr-import", app: "radarr", page: "/add/import", size: [1180, 520],
     go: async (p) => { await p.locator('a[href*="/add/import/"]').first().click(); await p.waitForSelector('[class*="ImportMovieFooter"], [class*="importButton"]', { timeout: 60000 }); await wait(9000); },
-    marks: (p, l) => [p.locator('[class*="ImportMovieFooter-inputContainer"], [class*="inputContainer"]').first(), p.locator('[class*="importButton"]').first()], whole: true,
+    marks: (p, l) => [p.locator('[class*="ImportMovieFooter-inputContainer"]').first(), p.locator('button[class*="importButton"]').first()],
     fr: "Radarr, import de la bibliothèque : en bas, le choix « Surveiller » puis le bouton d'import.", en: "Radarr, Library Import: at the bottom, the Monitor choice, then the import button.",
     legend: { fr: ["Surveiller : choisis « Aucun »", "Importer"], en: ["Monitor: pick \"None\"", "Import"] } },
   { id: "radarr-delete", app: "radarr", page: "/movie/653", // Nosferatu, 1922
-    go: async (p, l) => { await p.locator(`button[title="${l === "fr" ? "Supprimer le film" : "Delete Movie"}"]`).first().click(); await wait(900); },
-    marks: (p) => [p.locator('[class*="ModalContent"] input[type=checkbox]').last().locator("xpath=ancestor::label[1]"), p.locator('[class*="ModalFooter"] button').last()],
+    go: async (p, l) => { await p.locator('[class*="PageToolbarButton"]').filter({ hasText: l === "fr" ? /^Supprimer$/ : /^Delete$/ }).first().click(); await wait(900); },
+    marks: (p) => [p.locator('[class*="odal"] input[name="deleteFiles"]').locator("xpath=ancestor::label[1]"), p.locator('[class*="odal"] button[class*="Button-danger"]').last()],
     fr: "Radarr, fenêtre de suppression d'un film : la case des fichiers, puis le bouton Supprimer.", en: "Radarr, the window that deletes a movie: the files box, then the Delete button.",
     legend: { fr: ["Coche la suppression des fichiers", "Supprimer"], en: ["Tick the deletion of the files", "Delete"] } },
   { id: "qbit-category", app: "qbittorrent", page: "/",
@@ -52,18 +53,18 @@ const PICTURES = [
     legend: { fr: ["Ajouter une catégorie"], en: ["Add category"] } },
   { id: "qbit-delete", app: "qbittorrent", page: "/",
     go: async (p) => { await p.locator("#torrentsTableDiv tbody tr").first().click(); await p.locator("#deleteButton").click(); await wait(1500); },
-    marks: (p) => { const f = p.frameLocator("#confirmDeletionPage iframe"); return [p.locator("#deleteFromDiskCB").or(f.locator("#deleteFromDiskCB")).first(), p.locator("#confirmDeletionPage button, #confirmBtn, #deletionConfirm").first()]; },
+    marks: (p, l) => [p.locator("#deleteFromDiskCB"), p.locator("button, input[type=button]").filter({ hasText: l === "fr" ? /^Retirer le/ : /^Remove/ }).last()],
     fr: "qBittorrent, fenêtre de suppression : la case qui efface aussi les fichiers, puis le bouton de confirmation.", en: "qBittorrent, removal window: the box that also deletes the files, then the confirmation button.",
     legend: { fr: ["Coche pour effacer aussi les fichiers", "Confirme"], en: ["Tick to delete the files too", "Confirm"] } },
-  { id: "bazarr-providers", app: "bazarr", page: "/settings/providers", one: "en",
-    marks: (p) => [p.locator("main button").filter({ has: p.locator('svg[data-icon="plus"]') }).first(), p.locator("button").filter({ hasText: /^Save$/ }).first()],
+  { id: "bazarr-providers", app: "bazarr", page: "/settings/providers", one: "en", hide: "main button:not(:has(svg)):not([role=tab]) *",
+    marks: (p) => [p.locator("main button").filter({ has: p.locator('svg[data-icon="plus"]') }).first(), p.locator("button").filter({ hasText: /^Save/ }).first()],
     fr: "Bazarr, Settings, Providers : la carte avec un signe plus, et le bouton Save en haut.", en: "Bazarr, Settings, Providers: the card with a plus sign, and the Save button at the top.",
     legend: { fr: ["La carte + ajoute une source de sous-titres", "Save enregistre"], en: ["The + card adds a source of subtitles", "Save"] } },
   { id: "bazarr-profile", app: "bazarr", page: "/settings/languages/profiles", one: "en",
-    marks: (p) => [p.locator('input[placeholder*="anguage"], .mantine-MultiSelect-input, .mantine-TagsInput-input').first(), p.locator("button").filter({ hasText: /profile/i }).last()],
-    fr: "Bazarr, Settings, Languages, Profiles : le choix des langues, puis le bouton qui crée un profil.", en: "Bazarr, Settings, Languages, Profiles: the choice of languages, then the button that creates a profile.",
-    legend: { fr: ["Choisis ta langue", "Crée le profil"], en: ["Pick your language", "Create the profile"] } },
-  { id: "jellyfin-user", app: "jellyfin", page: "/web/#/dashboard/users", marks: (p) => [p.locator('a[href*="users/add"], button.btnAddUser, .btnAddUser').first()],
+    marks: (p) => [p.locator("button").filter({ hasText: /^Create profile$/ }).first()],
+    fr: "Bazarr, Settings, Languages, onglet Profiles : le bouton Create profile, en haut à droite.", en: "Bazarr, Settings, Languages, Profiles tab: the Create profile button, at the top right.",
+    legend: { fr: ["Create profile crée un profil"], en: ["Create profile"] } },
+  { id: "jellyfin-user", app: "jellyfin", page: "/web/#/dashboard/users", marks: (p) => [p.locator("#btnAddUser")],
     fr: "Jellyfin, Tableau de bord, Utilisateurs : le bouton qui ajoute un compte.", en: "Jellyfin, Dashboard, Users: the button that adds an account.",
     legend: { fr: ["Ajouter un utilisateur"], en: ["Add a user"] } },
   { id: "jellyfin-key", app: "jellyfin", page: "/web/#/dashboard/keys", hide: "tbody", marks: (p, l) => [p.locator("button").filter({ hasText: l === "fr" ? /Nouvelle clé API/ : /New API Key/ }).first()],
@@ -72,7 +73,7 @@ const PICTURES = [
   { id: "jellyfin-forgot", app: "jellyfin", page: "/web/#/login", out: true, marks: (p) => [p.locator(".btnForgotPassword").first()],
     fr: "Jellyfin, page de connexion : le bouton Mot de passe oublié.", en: "Jellyfin, login page: the Forgot Password button.",
     legend: { fr: ["Mot de passe oublié"], en: ["Forgot Password"] } },
-  { id: "seerr-request", app: "seerr", page: "/movie/775", // A Trip to the Moon, 1902
+  { id: "seerr-request", app: "seerr", page: "/movie/775", above: 68, // A Trip to the Moon, 1902
     marks: (p, l) => [p.locator("button").filter({ hasText: l === "fr" ? /^Demander/ : /^Request/ }).first()],
     fr: "Seerr, page d'un film : le bouton Demander à droite du titre.", en: "Seerr, page of a movie: the Request button, right of the title.",
     legend: { fr: ["Demander"], en: ["Request"] } },
@@ -90,7 +91,7 @@ function torrent(name) {
 }
 
 const signIn = {
-  async arr(context, app) { await context.request.post(url(app, "/login"), { form: { username: USER, password: PASSWORD, rememberMe: "on" } }); },
+  async arr(context, app) { await context.request.post(url(app, "/login"), { form: { username: USER, password: PASSWORD, rememberMe: "true" } }); },
   async qbittorrent(context) { await context.request.post(url("qbittorrent", "/api/v2/auth/login"), { form: { username: USER, password: PASSWORD } }); },
   async bazarr(context) { await context.request.post(url("bazarr", "/api/system/account?action=login"), { form: { username: USER, password: PASSWORD } }); },
   async seerr(context) { await context.request.post(url("seerr", "/api/v1/auth/jellyfin"), { data: { username: USER, password: PASSWORD } }); },
@@ -128,13 +129,21 @@ async function speak(context, app, lang) {
   return null;
 }
 
+async function bazarr(context) { // its key is only known by its own page
+  const page = await context.newPage();
+  await page.goto(url("bazarr", "/"));
+  const said = await page.evaluate(async () => (await fetch("/api/system/status", { headers: { "X-API-KEY": window.Bazarr.apiKey } })).json());
+  await page.close();
+  return said.data.bazarr_version;
+}
+
 async function versions(context, key) {
   const json = async (address, headers) => (await context.request.get(address, { headers })).json();
   return {
     radarr: (await json(url("radarr", "/api/v3/system/status"), { "X-Api-Key": key.radarr })).version,
     prowlarr: (await json(url("prowlarr", "/api/v1/system/status"), { "X-Api-Key": key.prowlarr })).version,
     qbittorrent: (await (await context.request.get(url("qbittorrent", "/api/v2/app/version"))).text()).replace(/^v/, ""),
-    bazarr: (await (await context.request.get(url("bazarr", "/api/system/status"))).json()).data?.bazarr_version,
+    bazarr: await bazarr(context),
     jellyfin: (await json(url("jellyfin", "/System/Info/Public"))).Version,
     seerr: (await json(url("seerr", "/api/v1/status"))).version,
   };
@@ -147,18 +156,17 @@ async function frame(page, boxes) {
       const edge = document.createElement("div"), dot = document.createElement("div");
       edge.style.cssText = `position:fixed;z-index:2147483646;left:${box.x - 6}px;top:${box.y - 6}px;width:${box.width + 12}px;height:${box.height + 12}px;box-sizing:border-box;border:3px solid #ff4f00;border-radius:8px;box-shadow:0 0 0 2px #0b0b0c,inset 0 0 0 2px #0b0b0c;pointer-events:none`;
       dot.textContent = index + 1;
-      dot.style.cssText = `position:fixed;z-index:2147483647;left:${Math.max(4, box.x - 20)}px;top:${Math.max(4, box.y - 20)}px;width:28px;height:28px;border-radius:50%;background:#ff4f00;color:#0b0b0c;font:700 17px/28px system-ui,sans-serif;text-align:center;box-shadow:0 0 0 2px #0b0b0c;pointer-events:none`;
+      dot.style.cssText = `position:fixed;z-index:2147483647;left:${Math.max(4, box.x - 28)}px;top:${Math.max(4, box.y - 28)}px;width:28px;height:28px;border-radius:50%;background:#ff4f00;color:#0b0b0c;font:700 17px/28px system-ui,sans-serif;text-align:center;box-shadow:0 0 0 2px #0b0b0c;pointer-events:none`;
       document.body.append(edge, dot);
     }
   }, boxes);
 }
 
-function around(boxes, width, height, whole) {
-  if (whole) return { x: 0, y: 0, width, height };
+function around(boxes, width, height, above) {
   const left = Math.min(...boxes.map((b) => b.x)), top = Math.min(...boxes.map((b) => b.y));
   const right = Math.max(...boxes.map((b) => b.x + b.width)), bottom = Math.max(...boxes.map((b) => b.y + b.height));
   const w = Math.min(width, Math.max(680, right - left + 160)), h = Math.min(height, Math.max(300, bottom - top + 130));
-  const x = Math.min(Math.max(0, (left + right - w) / 2), width - w), y = Math.min(Math.max(0, (top + bottom - h) / 2), height - h);
+  const x = Math.min(Math.max(0, (left + right - w) / 2), width - w), y = Math.min(Math.max(0, above ? top - above : (top + bottom - h) / 2), height - h);
   return { x: Math.round(x), y: Math.round(y), width: Math.round(w), height: Math.round(h) };
 }
 
@@ -205,9 +213,9 @@ function around(boxes, width, height, whole) {
         for (const mark of marks) boxes.push(await mark.boundingBox());
         if (boxes.some((box) => !box)) throw new Error("something to frame is hidden");
         await frame(page, boxes);
-        const clip = around(boxes, width, height, one.whole);
+        const clip = around(boxes, width, height, one.above);
         const devtools = await page.context().newCDPSession(page);
-        const { data } = await devtools.send("Page.captureScreenshot", { format: "webp", quality: 72, clip: { ...clip, scale: 1 } });
+        const { data } = await devtools.send("Page.captureScreenshot", { format: "webp", quality: 72, clip: { ...clip, scale: 1.5 } });
         const name = `shot-${one.id}${one.one ? "" : `-${lang}`}.webp`;
         fs.writeFileSync(path.join(WEB, name), Buffer.from(data, "base64"));
         const entry = known[one.id] ||= {};
