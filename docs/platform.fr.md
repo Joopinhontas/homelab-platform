@@ -64,15 +64,37 @@ Seule Grafana publie un port (3000, ou 13000 s'il est pris). Rien n'est privilé
 ./install.sh --checkup --flaws  # compare aussi les applications à une liste publique de failles (1,9 Go de disque, effacés à la fin)
 ```
 
-**Durcissement système.** Le rôle Ansible dans `ansible/` applique SSH sans mot de passe, fail2ban, un pare-feu en refus par défaut et les mises à jour de sécurité automatiques. Idempotent : un second passage rapporte zéro changement.
+**Protéger le serveur.** Debian 12, Ubuntu 22.04 et plus récents. Le rôle Ansible dans `ansible/` coupe les mots de passe SSH, bloque ceux qui insistent (fail2ban), ferme l'ordinateur et les applications à tous sauf ta maison (ufw, et une règle devant Docker), et installe les correctifs de sécurité chaque jour.
 
 ```bash
-ansible-galaxy collection install -r ansible/requirements.yml
-ansible-playbook ansible/playbook.yml -i ansible/inventory.example.ini
+./install.sh --protect              # montre les changements, demande, puis les applique
+./install.sh --protect --confirm    # depuis une NOUVELLE connexion, dans les 10 minutes
+./install.sh --protect --undo       # remet tout comme avant, même des mois plus tard
+./install.sh --protect --test-key   # vérifie seulement que ta clé marche
+```
+
+Elle ne se lance que du terminal : ni la page ni keeper ne peuvent la démarrer. Dans l'ordre : une vraie connexion avec ta clé est vue, les fichiers actuels sont copiés, un retour en arrière est armé (un minuteur systemd, qui tient après une coupure ou un redémarrage), puis les changements sont faits. Un second passage ne change rien.
+
+- **Qui est à la maison :** les adresses privées (10/8, 172.16/12, 192.168/16, fc00::/7, lien local) et celles de Tailscale (100.64/10). Une adresse IPv6 donnée par ton fournisseur n'en fait pas partie : chez toi, ouvre les applications avec l'adresse habituelle. La liste est dans `ansible/roles/hardening/defaults/main.yml`.
+- **Ce qui reste ouvert à tous :** SSH, sur les ports qu'il utilise déjà, et le port des téléchargements quand qBittorrent l'ouvre sans VPN. Une application que tu avais ouverte sur ta box ne répond plus de l'extérieur : passe par un tunnel.
+- **Ce qu'elle laisse tranquille :** le port de SSH, tes blocs `Match` (elle te dit si l'un d'eux accepte encore un mot de passe), tes règles ufw, tes lignes dans `DOCKER-USER`.
+- **Elle s'arrête, sans rien changer,** si elle ne voit pas de clé, ou voit un autre pare-feu (firewalld, nftables, netfilter-persistent), Docker en mode nftables ou sans ses règles, ou un autre système.
+
+Ansible n'est pas installé sur l'ordinateur : `scripts/ansible.sh` le lance dans un conteneur, chaque fichier vérifié par son empreinte.
+
+```bash
+scripts/ansible.sh --check --diff   # montre ce qui changerait, ne change rien
+```
+
+Pour protéger un autre ordinateur depuis le tien, avec ton propre Ansible. Là, pas de retour en arrière : garde une session ouverte.
+
+```bash
+pip install -r ansible/requirements.txt
+ansible-playbook ansible/playbook.yml -i ansible/inventory.example.ini --check --diff
 ```
 
 Les couches sont dessinées dans [`architecture.md`](architecture.md).
 
-Note de sécurité : ces fichiers compose publient leurs ports sur toutes les interfaces réseau de la machine, et Docker passe devant ufw. Chez toi, derrière une box, c'est sans conséquence. Sur une machine directement sur Internet, lie-les à ton interface LAN ou VPN, ou ferme-les avec un pare-feu que Docker respecte. Les noms ci-dessus ajoutent un cadenas, ils ne ferment pas les ports habituels.
+Note de sécurité : ces fichiers compose publient leurs ports sur toutes les interfaces réseau de la machine, et Docker passe devant ufw. Chez toi, derrière une box, c'est sans conséquence. Sur une machine directement sur Internet, lance `./install.sh --protect`, ou lie-les à ton interface LAN ou VPN. Les noms ci-dessus ajoutent un cadenas, ils ne ferment pas les ports habituels.
 
 L'intégration continue (`.github/workflows/ci.yml`) vérifie Terraform, Ansible, les fichiers compose et les scripts, puis installe la stack média pour de vrai et teste chaque liaison.

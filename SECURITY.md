@@ -63,6 +63,18 @@ The dashboard then shows the commands to type yourself.
   `*.your-name` covers them all.
 - The usual addresses, without padlock, keep working.
 
+### Protecting the server
+
+- Only `./install.sh --protect` starts it, in a terminal, as administrator. The
+  dashboard and the keeper only read one file that says where it stands.
+- Passwords are turned off after a real connection with your key was seen in the
+  log of SSH. Without a confirmation from a new connection, everything goes back.
+- The way back is a copy of `scripts/protect.sh` that belongs to root, with the
+  files from before in `/var/lib/arr-stack`, readable by root only.
+- Ansible runs in a privileged container without network, removed at the end. Each
+  of its files is checked by its fingerprint before.
+- As with any `sudo`, whoever can edit this folder can change what it runs.
+
 ### Updates of this project
 
 - The address of the releases is written in the code. No setting changes it.
@@ -103,8 +115,8 @@ the internet. Adapt it to your own host.
       UIs (Grafana, Portainer) go on a LAN/VPN-only bind address.
 - [ ] Reverse proxy is the only thing touching ports 80/443. Everything else
       sits on an internal Docker network and gets reached through it.
-- [ ] `PasswordAuthentication no` and `PermitRootLogin no` in
-      `/etc/ssh/sshd_config`, see `ansible/roles/hardening`.
+- [ ] `PasswordAuthentication no`, and no password for root. `./install.sh
+      --protect` does this line and the next three, `--checkup` checks them.
 - [ ] fail2ban running with at least the sshd jail enabled.
 - [ ] ufw (or your firewall of choice) default-deny on incoming, explicit
       allow list only.

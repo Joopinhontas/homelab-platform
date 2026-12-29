@@ -64,15 +64,37 @@ Grafana is the only one with a published port (3000, or 13000 when it is taken).
 ./install.sh --checkup --flaws  # also compares the apps with a public list of flaws (1.9 GB of disk, deleted at the end)
 ```
 
-**Host hardening.** The Ansible role in `ansible/` applies key-only SSH, fail2ban, a default-deny firewall and unattended security upgrades. Idempotent: a second run reports zero changes.
+**Protecting the server.** Debian 12, Ubuntu 22.04 and later. The Ansible role in `ansible/` turns SSH passwords off, blocks those who keep trying (fail2ban), closes the computer and the apps to everyone but your home (ufw, and a rule in front of Docker), and installs the security fixes every day.
 
 ```bash
-ansible-galaxy collection install -r ansible/requirements.yml
-ansible-playbook ansible/playbook.yml -i ansible/inventory.example.ini
+./install.sh --protect              # shows the changes, asks, then applies them
+./install.sh --protect --confirm    # from a NEW connection, within 10 minutes
+./install.sh --protect --undo       # puts everything back, even months later
+./install.sh --protect --test-key   # only checks that your key works
+```
+
+It only runs from the terminal: neither the page nor the keeper can start it. It goes in this order: a real connection with your key is seen, the current files are copied, a way back is armed (a systemd timer, it holds after a cut or a restart), then the changes are made. A second run changes nothing.
+
+- **Who is at home:** the private addresses (10/8, 172.16/12, 192.168/16, fc00::/7, link-local) and those of Tailscale (100.64/10). An IPv6 address given by your provider does not count: at home, open the apps with the usual address. The list is in `ansible/roles/hardening/defaults/main.yml`.
+- **What stays open to everyone:** SSH, on the ports it already uses, and the port of the downloads when qBittorrent opens it without a VPN. An app that you had opened on your router stops answering from outside: use a tunnel.
+- **What it leaves alone:** the port of SSH, your `Match` blocks (it tells you if one still takes a password), your ufw rules, your lines in `DOCKER-USER`.
+- **It stops, and changes nothing,** when it sees no key, another firewall (firewalld, nftables, netfilter-persistent), Docker in nftables mode or without its rules, or another system.
+
+Ansible is not installed on the computer: `scripts/ansible.sh` runs it in a container, with every file checked by its fingerprint.
+
+```bash
+scripts/ansible.sh --check --diff   # shows what would change, changes nothing
+```
+
+To protect another computer from yours, with your own Ansible. There is no way back there, so keep a session open:
+
+```bash
+pip install -r ansible/requirements.txt
+ansible-playbook ansible/playbook.yml -i ansible/inventory.example.ini --check --diff
 ```
 
 The layers are drawn in [`architecture.md`](architecture.md).
 
-Security note: these compose files publish their ports on every network interface of the machine, and Docker does so ahead of ufw. That is fine at home behind a router. On a machine that is directly on the internet, bind them to your LAN or VPN interface, or close them with a firewall that Docker respects. The names above add a padlock, they do not close the usual ports.
+Security note: these compose files publish their ports on every network interface of the machine, and Docker does so ahead of ufw. That is fine at home behind a router. On a machine that is directly on the internet, run `./install.sh --protect`, or bind them to your LAN or VPN interface. The names above add a padlock, they do not close the usual ports.
 
 Continuous integration (`.github/workflows/ci.yml`) checks Terraform, Ansible, the compose files and the scripts, then installs the media stack for real and tests every connection.

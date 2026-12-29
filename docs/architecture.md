@@ -41,6 +41,11 @@ Three layers, on purpose:
   and removed by `--no-https`. The apps do not know that it exists: no label,
   no restart. Its state is in `state/terraform` and holds no secret.
 
+Under them, the computer itself is guarded by the role in **`ansible/`**, put
+in place by `./install.sh --protect` and taken back by `--undo`. Docker opens
+the ports of the apps ahead of ufw, so one more rule, in the `DOCKER-USER`
+chain that Docker always asks first, keeps them for the home.
+
 Grafana is the only part of the monitoring with a published port. Traefik has
 no admin page at all, and Portainer, if you add it, asks for your usual login.
 
