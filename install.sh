@@ -100,6 +100,8 @@ Variables read by --yes:
 Variables read by --https --yes:
   ARR_DNS                      duckdns, cloudflare, gandi or ovh
   ARR_DOMAIN                   for example myhome.duckdns.org
+                               (at DuckDNS, a new name used for nothing else:
+                               its address will be replaced)
   ARR_DNS_TOKEN                its token. For ovh: ARR_DNS_KEY, ARR_DNS_SECRET
                                and ARR_DNS_CONSUMER
 
@@ -1057,6 +1059,10 @@ sont listés dans le tableau de bord, page Aller plus loin, et dans docs/platfor
         "Where does your name come from? duckdns (free), cloudflare, gandi or ovh. The rights that the key needs
 are listed in the dashboard, Go further page, and in docs/platform.md."
       ask provider "$(say Fournisseur Provider)" duckdns
+    fi
+    if [ "$provider" = duckdns ] && [ -z "$name" ]; then
+      say "Crée sur duckdns.org un nom nouveau, qui ne sert à rien d'autre : son adresse sera remplacée." \
+        "On duckdns.org, create a new name for this, that you use for nothing else: its address will be replaced."
     fi
     [ -n "$name" ] || ask name "$(say "Ton nom" "Your name")" "$(say mamaison.duckdns.org myhome.duckdns.org)"
     say "Colle ce que ton fournisseur t'a donné. Rien ne s'affiche." "Paste what your provider gave you. Nothing is shown."

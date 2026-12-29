@@ -26,12 +26,12 @@ La clé n'est jamais dans Terraform : elle reste dans `state/secrets/dns`, un fi
 
 | Fournisseur | Quoi créer | Droits |
 | --- | --- | --- |
-| DuckDNS | le token en haut de [duckdns.org](https://www.duckdns.org) | il vaut pour tous les noms du compte |
+| DuckDNS | le token en haut de [duckdns.org](https://www.duckdns.org) | il vaut pour tous les noms du compte. Crée un nom nouveau, qui ne sert à rien d'autre : son adresse sera remplacée |
 | Cloudflare | un [jeton d'API](https://dash.cloudflare.com/profile/api-tokens) | Zone / DNS / Edit et Zone / Zone / Read, sur ton domaine seulement |
 | Gandi | un jeton d'accès personnel, limité à ton domaine | gérer la configuration technique du domaine. Il a une date de fin : change-le avant |
 | OVHcloud | [trois clés](https://auth.eu.ovhcloud.com/api/createToken?GET=/domain/zone/*&POST=/domain/zone/*&DELETE=/domain/zone/*) | GET, POST et DELETE sur `/domain/zone/*`, validité Unlimited |
 
-Si la clé n'a pas le droit d'écrire l'adresse, le tableau de bord te donne la ligne à ajouter à la main. Une ligne `*` qui mène déjà ailleurs n'est jamais touchée. Les ports 443 et, s'il est libre, 80 sont utilisés.
+Si la clé n'a pas le droit d'écrire l'adresse, le tableau de bord te donne la ligne à ajouter à la main. Chez Cloudflare, Gandi et OVHcloud, une ligne `*` qui mène déjà ailleurs n'est jamais touchée. Si tu as ton propre `terraform/terraform.tfvars`, il attend sous le nom `before-https.tfvars` et revient avec `--no-https`. Les ports 443 et, s'il est libre, 80 sont utilisés.
 
 <details>
 <summary>Tu avais appliqué le Terraform de la version 1.0 ?</summary>

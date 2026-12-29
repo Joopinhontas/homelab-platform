@@ -26,12 +26,12 @@ The key is never in Terraform: it stays in `state/secrets/dns`, one file per key
 
 | Provider | What to create | Rights |
 | --- | --- | --- |
-| DuckDNS | the token at the top of [duckdns.org](https://www.duckdns.org) | it covers all the names of the account |
+| DuckDNS | the token at the top of [duckdns.org](https://www.duckdns.org) | it covers all the names of the account. Create a new name for this, that you use for nothing else: its address will be replaced |
 | Cloudflare | an [API token](https://dash.cloudflare.com/profile/api-tokens) | Zone / DNS / Edit and Zone / Zone / Read, on your domain only |
 | Gandi | a Personal Access Token, limited to your domain | manage the technical configurations of the domain. It has an end date: change it before |
 | OVHcloud | [three keys](https://auth.eu.ovhcloud.com/api/createToken?GET=/domain/zone/*&POST=/domain/zone/*&DELETE=/domain/zone/*) | GET, POST and DELETE on `/domain/zone/*`, validity Unlimited |
 
-If the key may not write the address, the dashboard gives you the line to add by hand. A `*` line that already leads elsewhere is never touched. Ports 443 and, if it is free, 80 are used.
+If the key may not write the address, the dashboard gives you the line to add by hand. At Cloudflare, Gandi and OVHcloud, a `*` line that already leads elsewhere is never touched. If you have your own `terraform/terraform.tfvars`, it waits under the name `before-https.tfvars` and comes back with `--no-https`. Ports 443 and, if it is free, 80 are used.
 
 <details>
 <summary>You applied the Terraform of version 1.0?</summary>

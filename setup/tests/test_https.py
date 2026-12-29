@@ -112,6 +112,79 @@ class Keys(Sandbox):
         self.assertEqual(https.read_keys("duckdns"), {"DUCKDNS_TOKEN": TOKEN})
 
 
+class Refused(Sandbox):
+    """Nothing of yours is lost, whatever stops us."""
+
+    YOURS = 'domain = "lab.local"\nacme_email = "me@lab.local"\n'
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(https.FOLDER, ".terraform"))
+        self.values = os.path.join(https.FOLDER, "terraform.tfvars")
+        with open(self.values, "w", encoding="utf-8") as handle:
+            handle.write(self.YOURS)
+        https.keep({"DUCKDNS_TOKEN": TOKEN})
+
+    def job(self, address=HOME, container=None, taken=()):
+        job = mock.Mock(options={"provider": "duckdns", "domain": "myhome"}, memo={}, env={"LAN_IP": address})
+        job.note = lambda stage, **more: job.memo.update(more)
+        job.engine.container.return_value = container
+        job.engine.json.return_value = [{"Names": ["/other"], "Ports": [{"PublicPort": port}]} for port in taken]
+        return job
+
+    def left(self):
+        with open(self.values, encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_a_refusal_only_drops_the_new_keys(self):
+        stranger = {"Config": {"Labels": {}, "Image": "traefik:v3.1"}, "State": {"Running": True}}
+        for case in ({"address": ""}, {"container": stranger}, {"taken": (443,)}, {"state": True}):
+            with self.subTest(case=str(case)):
+                https.keep({"DUCKDNS_TOKEN": TOKEN})
+                old = os.path.join(https.FOLDER, "terraform.tfstate")
+                if case.pop("state", False):
+                    with open(old, "w", encoding="utf-8") as handle:
+                        handle.write("{}")
+                job = self.job(**case)
+                with self.assertRaises(StepError) as caught:
+                    https.add(job)
+                self.assertIn("Rien n'a été changé", caught.exception.fr)
+                self.assertEqual(self.left(), self.YOURS)
+                self.assertTrue(os.path.isdir(os.path.join(https.FOLDER, ".terraform")))
+                self.assertFalse(os.path.isdir(https.NEW))
+                self.assertFalse(os.path.isdir(https.KEYS))
+                job.engine.remove.assert_not_called()
+
+    def test_a_refusal_keeps_what_was_prepared(self):
+        https.keep({"DUCKDNS_TOKEN": "older-older"}, https.KEYS)
+        store.save("private/https.json", {"provider": "duckdns", "domain": "myhome.duckdns.org"})
+        with self.assertRaises(StepError):
+            https.add(self.job(taken=(443,)))
+        self.assertEqual(https.read_keys("duckdns"), {"DUCKDNS_TOKEN": "older-older"})
+
+    def test_your_values_wait_aside_then_come_back(self):
+        job = self.job()
+        job.options["prepare"] = True
+        https.add(job)
+        self.assertTrue(self.left().startswith(https.MARK))
+        aside = os.path.join(https.FOLDER, "before-https.tfvars")
+        with open(aside, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), self.YOURS)
+        self.assertIn("before-https.tfvars", job.close.call_args[0][1]["fr"])
+        with mock.patch.object(dns.DuckDNS, "forget"):
+            https.take_away(job, store.load("private/https.json"))
+        self.assertEqual(self.left(), self.YOURS)
+        self.assertFalse(os.path.exists(aside))
+
+    def test_a_failure_after_the_first_change_brings_them_back(self):
+        with mock.patch.object(https, "point", return_value=False), \
+                mock.patch.object(https, "apply", side_effect=StepError("non", "no")):
+            with self.assertRaises(StepError):
+                https.add(self.job())
+        self.assertEqual(self.left(), self.YOURS)
+        self.assertFalse(os.path.isdir(https.KEYS))
+
+
 class Provider(unittest.TestCase):
     """A pretend list of lines, asked like the real services."""
 

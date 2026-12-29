@@ -1,7 +1,11 @@
 """Makes your name lead to this computer, at the four providers we know.
 
-Only one thing is ever written: an address for "*.your-name". A line that is
-already there and says something else is left alone. No message holds a token.
+Only one thing is ever written: an address for "*.your-name". At Cloudflare,
+Gandi and OVHcloud, a line that is already there and says something else is
+left alone. DuckDNS cannot promise that: a name holds one address, filled in
+when it is created. The one that is there is replaced, and cleared at the end.
+That is why every page asks for a new name, used for nothing else. No message
+holds a token.
 """
 
 import hashlib

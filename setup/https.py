@@ -30,6 +30,8 @@ TERRAFORM = "hashicorp/terraform:1.17.3"  # the same as in scripts/terraform.sh
 SPACE = 600_000_000  # bytes of images and tools, measured
 SOON = 20 * 86400  # a certificate is renewed 30 days before its end
 FOLDER = os.path.join(store.ROOT, "terraform")
+VALUES = "terraform.tfvars"
+MARK = "# Written by the dashboard or by ./install.sh --https. No secret in here."
 KEYS = store.place("secrets", "dns")
 NEW, OLD = KEYS + ".new", KEYS + ".old"
 # Where each app answers inside the stack. The same ports as dashboard.APPS.
@@ -146,8 +148,44 @@ def values_file(env, settings, port80):
     }
     wide = max(map(len, lines))
     # "${" would be a piece of code for Terraform.
-    return "\n".join(["# Written by the dashboard or by ./install.sh --https. No secret in here.",
+    return "\n".join([MARK,
                       *(f"{name:<{wide}} = {json.dumps(value, ensure_ascii=False).replace('${', '$${').replace('%{', '%%{')}" for name, value in lines.items()), ""])
+
+
+def written_by_us():
+    try:
+        with open(os.path.join(FOLDER, VALUES), encoding="utf-8", errors="replace") as handle:
+            return handle.readline().rstrip("\n") == MARK
+    except OSError:
+        return False
+
+
+def set_aside(record):
+    """Your own values file is never written over: it waits under another name."""
+    path = os.path.join(FOLDER, VALUES)
+    if not os.path.lexists(path) or written_by_us():
+        return
+    name, turn = "before-https.tfvars", 1
+    while os.path.lexists(os.path.join(FOLDER, name)):
+        turn += 1
+        name = f"before-https-{turn}.tfvars"
+    record["aside"] = name
+    store.save("private/https.json", record)
+    os.rename(path, os.path.join(FOLDER, name))
+
+
+def bring_back(record):
+    """Removes our values file, never yours, and puts yours back in its place."""
+    path, name = os.path.join(FOLDER, VALUES), (record or {}).get("aside")
+    if written_by_us():
+        os.remove(path)
+    if name and not os.path.lexists(path) and os.path.lexists(os.path.join(FOLDER, name)):
+        os.rename(os.path.join(FOLDER, name), path)
+
+
+def aside_note(record):
+    name = record.get("aside")
+    return both(f" Ton fichier terraform/{VALUES} est gardé sous le nom {name}.", f" Your file terraform/{VALUES} is kept under the name {name}.") if name else both("", "")
 
 
 def write_names(env):
@@ -258,12 +296,15 @@ def add(job):
         forget_new()
         raise StepError(f"{mine['domain']} est déjà en place. Retire-le d'abord.", f"{mine['domain']} is already in place. Remove it first.")
     working = bool(mine) and mine.get("ready", False)
+    begun = job.memo.get("begun", False)  # by this same job, before a power cut
     job.note("again", mine=mine)
     try:
         job.step("ports")
         port80 = look_around(job, mine)
         note = None if port80 else both("Le port 80 est pris : tape bien https:// devant le nom.", "Port 80 is in use: type https:// in front of the name.")
         job.step("ports", "done", note)
+        begun = True
+        job.note("again", begun=True)
         promote()
         # After a power cut, the line written in your DNS is already known here.
         record = {**(store.load("private/https.json") or {}), **settings}
@@ -284,7 +325,10 @@ def add(job):
     except (StepError, EngineError, ApiError, OSError) as error:
         fr, en = getattr(error, "fr", "Le nom n'a pas pu être mis en place."), getattr(error, "en", "The name could not be set up.")
         detail = clean(getattr(error, "detail", "") or ("" if hasattr(error, "fr") else str(error)))
-        put_back(job, mine, working)
+        if begun:
+            put_back(job, mine, working)
+        else:
+            forget_new()  # nothing else was touched
         raise StepError(fr, en, detail) from None
     shutil.rmtree(OLD, ignore_errors=True)
     return reach(job, record, until, by_hand)
@@ -295,7 +339,8 @@ def lay(job, record, port80):
     for name in ("traefik", "certificates", "terraform"):
         os.makedirs(store.place(name), mode=0o700, exist_ok=True)
     write(store.place("traefik", "apps.yml"), apps_file(job.env, record["domain"]), 0o644)
-    write(os.path.join(FOLDER, "terraform.tfvars"), values_file(job.env, record, port80), 0o644)
+    set_aside(record)
+    write(os.path.join(FOLDER, VALUES), values_file(job.env, record, port80), 0o644)
     store.save("private/https.json", record)
 
 
@@ -305,7 +350,8 @@ def prepared(job, record, port80):
     shutil.rmtree(OLD, ignore_errors=True)
     for name in ("names", "traefik", "certificate", "reach"):
         job.step(name, "skipped")
-    return job.close("done", both(f"Tout est prêt pour {record['domain']}. Rien n'est encore démarré.", f"Everything is ready for {record['domain']}. Nothing is started yet."))
+    more = aside_note(record)
+    return job.close("done", both(f"Tout est prêt pour {record['domain']}. Rien n'est encore démarré.{more['fr']}", f"Everything is ready for {record['domain']}. Nothing is started yet.{more['en']}"))
 
 
 def point(job, record):
@@ -331,7 +377,7 @@ def put_back(job, mine, working):
         os.rename(OLD, KEYS)
     forget_new()
     store.save("private/https.json", mine)
-    write(os.path.join(FOLDER, "terraform.tfvars"), values_file(job.env, mine, redirected(job)), 0o644)
+    write(os.path.join(FOLDER, VALUES), values_file(job.env, mine, redirected(job)), 0o644)
     try:
         apply(job)
         job.engine.ask("POST", "/containers/traefik/restart")
@@ -457,10 +503,12 @@ def reach(job, record, until, by_hand=False, patience=90):
         time.sleep(5)
     settle(job.env, record, until, why)
     job.step("reach", "failed" if why else "done")
+    more = aside_note(record)
     if why:
-        return job.close("done", both("Le certificat est prêt, mais le nom ne mène pas encore ici. Suis les étapes affichées dans Aller plus loin.",
-                                      "The certificate is ready, but the name does not lead here yet. Follow the steps shown in Go further."))
-    return job.close("done", both(f"C'est prêt : https://{whole['dashboard']}", f"Ready: https://{whole['dashboard']}"))
+        return job.close("done", both("Le certificat est prêt, mais le nom ne mène pas encore ici. Suis les étapes affichées dans Aller plus loin." + more["fr"],
+                                      "The certificate is ready, but the name does not lead here yet. Follow the steps shown in Go further." + more["en"]))
+    return job.close("done", both(f"C'est prêt : https://{whole['dashboard']}" + (f" .{more['fr']}" if more["fr"] else ""),
+                                  f"Ready: https://{whole['dashboard']}" + (f" .{more['en']}" if more["en"] else "")))
 
 
 def check(job):
@@ -531,7 +579,7 @@ def take_away(job, record):
             gone = False
     found = job.engine.container("traefik")
     image = found["Config"]["Image"] if ours(found) else None
-    if os.path.isfile(store.place("terraform", "terraform.tfstate")) and os.path.isfile(os.path.join(FOLDER, "terraform.tfvars")):
+    if os.path.isfile(store.place("terraform", "terraform.tfstate")) and written_by_us():
         try:
             job.engine.need(TERRAFORM)
             terraform(job, "init", "-input=false", "-lockfile=readonly")
@@ -545,9 +593,7 @@ def take_away(job, record):
     for folder in (store.place("traefik"), store.place("certificates"), store.place("terraform"), KEYS, NEW, OLD, os.path.join(FOLDER, ".terraform")):
         if os.path.isdir(folder) and not os.path.islink(folder):
             shutil.rmtree(folder)
-    for path in (os.path.join(FOLDER, "terraform.tfvars"),):
-        if os.path.isfile(path):
-            os.remove(path)
+    bring_back(record)
     store.drop("private/https.json")
     store.drop("shown/https.json")
     store.unlearn("https")

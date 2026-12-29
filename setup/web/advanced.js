@@ -265,7 +265,7 @@ function monitoring() {
 
 const PROVIDERS = {
   duckdns: { name: "DuckDNS", fields: [["token", "Token"]], end: ".duckdns.org", page: "https://www.duckdns.org",
-    how: () => t("Connecte-toi sur duckdns.org, ajoute un nom, puis copie le « token » en haut de la page.", "Sign in on duckdns.org, add a name, then copy the \"token\" at the top of the page.") },
+    how: () => t("Connecte-toi sur duckdns.org et crée un nom nouveau, qui ne sert à rien d'autre : son adresse sera remplacée. Copie ensuite le « token » en haut de la page.", "Sign in on duckdns.org and create a new name for this, that you use for nothing else: its address will be replaced. Then copy the \"token\" at the top of the page.") },
   cloudflare: { name: "Cloudflare", fields: [["token", "API token"]], page: "https://dash.cloudflare.com/profile/api-tokens",
     how: () => t("Crée un jeton avec le modèle « Edit zone DNS ». Ajoute-lui la permission Zone, Zone, Read. Limite-le à ton domaine.", "Create a token with the \"Edit zone DNS\" template. Add the permission Zone, Zone, Read to it. Limit it to your domain.") },
   gandi: { name: "Gandi", fields: [["token", "Personal Access Token"]], page: "https://admin.gandi.net",
