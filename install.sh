@@ -62,7 +62,8 @@ Usage: ./install.sh [options]
 Once the stack is installed (the dashboard has the same buttons):
   --update        new version of this project, then of the apps, with a backup
                   and a way back if something breaks
-  --undo          put back the apps and settings from before the last update
+  --undo          everything as it was before the last update: this project,
+                  the apps it changed and their settings
   --restore FILE  put a backup of the settings back (no FILE: list them)
   --task NAME     disk, stuck, backup, heavy, seeded or orphans. The last two
                   only show what they would delete: add --delete to do it.
@@ -889,8 +890,6 @@ job() {
 
 # ---- Security checkup, with the rights of the administrator ----
 
-# Four things that only the administrator can read. Nothing is changed. Prints
-# one line of JSON, or nothing when the password was not given.
 # Do the rules in front of Docker stop what nobody allowed? Reads "iptables -S DOCKER-USER".
 # true: one rule stops everything left. false: no rule. "some": rules, but none that stops it all for sure.
 docker_held() {
@@ -918,6 +917,8 @@ docker_held() {
     END { print held ? "true" : some ? "\"some\"" : "false" }'
 }
 
+# Four things that only the administrator can read. Nothing is changed. Prints
+# one line of JSON, or nothing when the password was not given.
 admin_facts() {
   local listening line name port ports="" system ssh=null firewall=null held=null fixes runs=false key
   system="$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '"')" || true

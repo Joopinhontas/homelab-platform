@@ -218,8 +218,7 @@ def remove(job):
     kept = job.save_settings()
     job.step("stop")
     job.write_env(COMPOSE_FILE=files(job.env, False))
-    store.drop("shown/monitoring.json")
-    store.drop("shown/alerts.json")
+    unseen()
     job.step("stop", "done")
     job.step("clean")
     take_away(job, keep)
@@ -232,6 +231,18 @@ def remove(job):
                                       f"Measurements deleted. Your Grafana settings stay in the backup {kept}."))
     return job.close("done", both(f"Surveillance et mesures effacées. Tes réglages de Grafana restent dans la sauvegarde {kept}.",
                                   f"Monitoring and measurements deleted. Your Grafana settings stay in the backup {kept}."))
+
+
+def unseen():
+    store.drop("shown/monitoring.json")
+    store.drop("shown/alerts.json")
+
+
+def leave(job):
+    """Going back to a version of the project that has no monitoring."""
+    unseen()
+    take_away(job, True)
+    store.save("shown/measurements.json", {"kept": True})
 
 
 def take_away(job, keep):

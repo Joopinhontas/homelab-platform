@@ -198,7 +198,9 @@ Dans **Entretien**, appuie sur **Tout mettre à jour**. La mise à jour peut aus
 3. Chaque application et chaque liaison est contrôlée.
 4. Si quelque chose a cassé, les applications et les réglages d'avant reviennent tout seuls.
 
-Tu peux aussi annuler plus tard la dernière mise à jour des applications. Les nouvelles versions de ce projet viennent de ses releases GitHub, et une archive qui ne correspond pas à sa somme de contrôle SHA-256 est refusée.
+Tu peux aussi annuler plus tard la dernière mise à jour : ce projet, les applications changées et leurs réglages reviennent ensemble. Ce que tu as réglé depuis dans ces applications est perdu. Tes films ne bougent pas.
+
+Les nouvelles versions de ce projet viennent de ses releases GitHub, et une archive qui ne correspond pas à sa somme de contrôle SHA-256 est refusée.
 
 <details>
 <summary><b>La même chose dans le terminal</b></summary>

@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -32,9 +33,11 @@ from store import ROOT, both
 
 NAME = "arr-job"
 IMAGE = "python:3-alpine"
+FILES = re.compile(r"files-\d{8}-\d{6}\.tar\.gz")
 PREVIOUS = "arr-previous"  # images kept for a way back
 SPARE = 2_000_000_000  # bytes that an update must leave free
 MAX_SECONDS = 2 * 3600
+SAME_RUN = 900  # an app update this soon after a project update belongs to it
 # Everything that can be asked for. Nothing else is ever run.
 ACTIONS = ("check", "apps", "project", "undo", "restore", "repair", "options", "forget",
            "checkup", "monitoring", "unmonitoring", *upkeep.TASKS)
@@ -66,7 +69,7 @@ STEPS = {
 PLANS = {
     "apps": ("space", "before", "pull", "backup", "restart", "check"),
     "project": ("release", "space", "before", "backup", "files", "restart", "check"),
-    "undo": ("restart", "check"),
+    "undo": ("restore", "files", "restart", "check"),
     "restore": ("backup", "restore", "restart", "check"),
     "repair": ("restart", "check"),
     "options": ("space", "folders", "pull", "options", "check"),
@@ -276,10 +279,7 @@ class Job:
         store.save("shown/updates.json", {"when": int(time.time()), "apps": apps, "project": project, "problems": problems})
         waiting = sum(bool(app["newer"]) for app in apps.values())
         newer = bool(project["latest"] and project["latest"]["newer"])
-        if not waiting and not newer:
-            said = both("Tout est à jour.", "Everything is up to date.")
-        else:
-            said = both(f"Mises à jour disponibles : {waiting + newer}.", f"Updates available: {waiting + newer}.")
+        said = self.found(waiting + newer)
         if problems and all(app["newer"] is None for app in apps.values()):
             raise StepError("Impossible de joindre les serveurs de mise à jour.", "The update servers cannot be reached.", "\n".join(problems))
         upkeep.shown("check", state="done", message=said, level="ok", waiting=waiting + newer,
@@ -367,6 +367,9 @@ class Job:
     # ---- Update the apps ----
 
     def do_apps(self):
+        self.remember_project()
+        last = store.load("private/previous.json") or {}
+        self.memo.setdefault("follows", bool(last.get("files")) and time.time() - last.get("when", 0) < SAME_RUN)
         self.enough_space()
         self.look_before()
         services = self.memo["services"]
@@ -412,20 +415,84 @@ class Job:
         """The replaced images stay for one way back. Older ones are removed:
         only those that this keeper put aside, never anyone else's."""
         last = store.load("private/previous.json", {})
-        for name in changed:
+        record = {"changed": changed, "backup": self.memo["backup"], "services": self.memo["services"], "when": int(time.time()),
+                  "images": {name: self.memo["images"][name] for name in changed}}
+        if self.action == "project":
+            record.update(files=self.memo["files"], **{"from": self.memo["from"], "to": self.memo["version"]})
+        elif self.memo.get("follows"):
+            # Right after a project update: one way back for the two, to the
+            # state from before the first one.
+            record = {**last, "changed": sorted({*last["changed"], *changed}), "images": {**record["images"], **last["images"]},
+                      "services": {**record["services"], **last["services"]}}
+        self.write_way_back(record, last)
+
+    def write_way_back(self, record, last):
+        for name, image in record["images"].items():
             mark = f"{PREVIOUS}/{name}:latest"
             old = (self.engine.image(mark) or {}).get("Id")
-            self.engine.tag(self.memo["images"][name], mark)
-            if old and old != self.memo["images"][name]:
+            self.engine.tag(image, mark)
+            if old and old != image:
                 self.engine.forget(old)
         for name in last.get("changed", []):
-            if name not in changed:
+            if name not in record["changed"]:
                 self.engine.forget(f"{PREVIOUS}/{name}:latest")
-        store.save("private/previous.json", {
-            "changed": changed, "backup": self.memo["backup"], "services": self.memo["services"],
-            "images": {name: self.memo["images"][name] for name in changed},
-        })
-        store.save("shown/undo.json", {"when": int(time.time()), "changed": changed})
+        store.save("private/previous.json", record)
+        store.save("shown/undo.json", {key: record[key] for key in ("when", "changed", "from", "to") if key in record})
+
+    def remember_project(self):
+        """Versions before 1.1 updated the project without writing down how to
+        go back. What they left is enough: the replaced files, the backup of
+        the settings, and the older images."""
+        done = next((one for one in store.load("shown/history.json", [])
+                     if one["action"] in ("project", "undo") and one["state"] == "done" and (one["action"] == "undo" or one.get("backup"))), None)
+        last = store.load("private/previous.json", {})
+        if not done or done["action"] == "undo" or (store.load("shown/undo.json") or {}).get("when", 0) >= done["started"]:
+            return
+        folder = store.place("backups")
+        files = [name for name in sorted(os.listdir(folder)) if FILES.fullmatch(name)
+                 and done["started"] <= os.path.getmtime(os.path.join(folder, name)) <= done["finished"] + 1]
+        if not files or not os.path.isfile(os.path.join(folder, done["backup"])):
+            return
+        older = self.archived(files[-1], "VERSION").decode().strip()
+        if not older or older == release.installed():
+            return
+        now, services = self.services(), self.older_services(files[-1])
+        images = {name: (self.engine.image(image) or {}).get("Id") for name, image in services.items() if now.get(name, image) != image}
+        self.write_way_back({
+            "changed": sorted(images), "backup": done["backup"], "services": services, "when": done["finished"],
+            "images": {name: image for name, image in images.items() if image},
+            "files": files[-1], "from": older, "to": release.installed(),
+        }, last)
+
+    @staticmethod
+    def archived(files, name):
+        """One replaced file, as it was, or nothing."""
+        with tarfile.open(store.place("backups", files)) as box:
+            try:
+                return box.extractfile(name).read()
+            except KeyError:
+                return b""
+
+    def older_services(self, files):
+        """The apps and images that the replaced compose files asked for."""
+        folder, command = store.place("private", "older"), ["--project-directory", ROOT]
+        added = json.loads(self.archived(files, ".added"))
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        try:
+            for name in (self.env.get("COMPOSE_FILE") or "docker-compose.yml").split(":"):
+                if name == monitoring.FILE:
+                    continue  # before 1.1 it was a stack of its own
+                body = self.archived(files, name)
+                if body:
+                    with open(os.path.join(folder, os.path.basename(name)), "wb") as handle:
+                        handle.write(body)
+                    command += ["-f", os.path.join(folder, os.path.basename(name))]
+                elif name not in added:
+                    command += ["-f", os.path.join(ROOT, name)]
+            listed = json.loads(self.compose(*command, "config", "--format", "json"))["services"]
+        finally:
+            shutil.rmtree(folder)
+        return {name: service["image"] for name, service in listed.items()}
 
     def go_back(self, why):
         """Old images and old settings together: a database that a newer
@@ -474,6 +541,17 @@ class Job:
         if shown["project"]["latest"]:
             shown["project"]["latest"]["newer"] = release.number(shown["project"]["latest"]["version"]) > release.number(now)
         store.save("shown/updates.json", shown)
+        # The card of the search would still announce what is now installed.
+        waiting = sum(bool(app["newer"]) for app in shown["apps"].values()) + bool((shown["project"]["latest"] or {}).get("newer"))
+        card = store.load("shown/tasks.json", {}).get("check")
+        if card:
+            upkeep.shown("check", **{**card, "waiting": waiting, "message": self.found(waiting)})
+
+    @staticmethod
+    def found(waiting):
+        if not waiting:
+            return both("Tout est à jour.", "Everything is up to date.")
+        return both(f"Mises à jour disponibles : {waiting}.", f"Updates available: {waiting}.")
 
     # ---- Update this project ----
 
@@ -496,7 +574,8 @@ class Job:
         self.look_before()
         self.memo["images"] = self.images_now(self.memo["services"])
         kept = self.save_settings()
-        self.note("files", backup=kept, changed=[], yours=changed, version=found["version"], files=self.keep_files(before, after))
+        self.note("files", backup=kept, changed=[], yours=changed, version=found["version"], files=self.keep_files(before, after),
+                  **{"from": release.installed()})
         self.step("files")
         self.put_files(before, after, changed)
         self.step("files", "done")
@@ -518,6 +597,7 @@ class Job:
             problems = getattr(error, "detail", "") or str(error)
         if problems:
             return self.go_back(problems)
+        self.keep_previous(moved)
         self.refresh()
         fr, en = f"Version {self.memo['version']} installée.", f"Version {self.memo['version']} installed."
         if self.memo["yours"]:
@@ -540,66 +620,126 @@ class Job:
                 info = tarfile.TarInfo(".added")
                 info.size = len(listed)
                 box.addfile(info, io.BytesIO(listed))
-        old = sorted(n for n in os.listdir(store.place("backups")) if n.startswith("files-"))
+        old = sorted(n for n in os.listdir(store.place("backups")) if FILES.fullmatch(n))
+        needed = (store.load("private/previous.json") or {}).get("files")
         for name_ in old[:-backup.KEEP]:
-            os.remove(store.place("backups", name_))
+            if name_ != needed:
+                os.remove(store.place("backups", name_))
         return name
+
+    @staticmethod
+    def put(name, body, mode):
+        """Whole file or nothing. install.sh may be running at this moment."""
+        path = os.path.join(ROOT, name)
+        if os.path.islink(path) or os.path.isdir(path):
+            raise StepError("Un fichier du projet a été remplacé par autre chose.", "A file of the project was replaced by something else.", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "wb") as handle:
+            handle.write(body)
+        os.chmod(path + ".new", mode)
+        os.replace(path + ".new", path)
 
     @staticmethod
     def put_files(before, after, yours):
         """New files in place, one by one, VERSION last."""
         for name in sorted(after, key=lambda item: item == "VERSION"):
-            body, mode = after[name]
-            path = os.path.join(ROOT, name)
-            if os.path.islink(path) or os.path.isdir(path):
-                raise StepError("Un fichier du projet a été remplacé par autre chose.", "A file of the project was replaced by something else.", name)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path + ".new", "wb") as handle:
-                handle.write(body)
-            os.chmod(path + ".new", mode)
-            os.replace(path + ".new", path)
+            Job.put(name, *after[name])
         for name in before:
             if name not in after and name not in yours and release.ours(name) == before[name][0]:
                 os.remove(os.path.join(ROOT, name))
 
     def put_files_back(self):
+        """This file is replaced last: cut in the middle, it can start again."""
         with tarfile.open(store.place("backups", self.memo["files"])) as box:
+            for item in sorted(box, key=lambda item: item.name == "setup/jobs.py"):
+                if item.name != ".added":
+                    self.put(item.name, box.extractfile(item).read(), item.mode & 0o777)
             for name in json.load(box.extractfile(".added")):
                 path = os.path.join(ROOT, name)
                 if os.path.isfile(path):
                     os.remove(path)
-            for item in box:
-                if item.name != ".added":
-                    box.extract(item, ROOT, filter="data")
+                folder = os.path.dirname(path)
+                while folder != ROOT and os.path.isdir(folder) and not os.listdir(folder):
+                    os.rmdir(folder)
+                    folder = os.path.dirname(folder)
 
     # ---- Way back and backups, asked by you ----
 
     def do_undo(self):
-        """Puts back the images and settings from before the last update."""
+        """Puts back the state from before the last update: images and settings
+        of the apps that it changed, and files of the project."""
+        self.remember_project()
         last = store.load("private/previous.json")
         if not last:
             raise StepError("Il n'y a rien à annuler.", "There is nothing to undo.")
+        changed, files = last["changed"], last.get("files")
+        self.can_go_back(last)
         self.memo.update(last, known=[])
         self.note("undo")
+        self.step("restore", "running" if changed else "skipped")
+        newer = self.images_now(changed)
+        if changed:
+            known = self.services()
+            there = [name for name in changed if name in known]
+            if there:  # without a name, compose would stop everything
+                self.compose("stop", *there)
+            backup.restore(last["backup"], changed)
+            for name in changed:
+                self.engine.tag(last["images"][name], last["services"][name])
+            self.step("restore", "done")
+        self.step("files", "running" if files else "skipped")
+        if files:
+            self.leave_newer_parts(files)
+            self.put_files_back()
+            self.step("files", "done")
         self.step("restart")
-        newer = self.images_now(last["changed"])
-        self.compose("stop", *last["changed"])
-        backup.restore(last["backup"], last["changed"])
-        for name in last["changed"]:
-            self.engine.tag(last["images"][name], last["services"][name])
-        self.compose("up", "-d")
-        for name in last["changed"]:
+        self.memo["services"] = self.services()
+        self.compose("up", "-d", *(["--remove-orphans"] if files else []))
+        if files:
+            self.compose("up", "-d", "--no-deps", "--force-recreate", *self.ours())
+        for name in changed:
             self.engine.forget(newer.get(name) or "none")
             self.engine.forget(f"{PREVIOUS}/{name}:latest")
         self.step("restart", "done")
-        problems = self.all_good(last["services"], [])
+        problems = self.all_good(self.memo["services"], [])
         store.drop("private/previous.json")
         store.drop("shown/undo.json")
         self.refresh()
         if problems:
             return self.close("broken", both("L'ancienne version est revenue, mais une liaison ne répond pas.",
                                              "The older version is back, but a connection does not answer."), problems)
+        if files:
+            return self.close("done", both(f"La version {last['from']} est revenue.", f"Version {last['from']} is back."))
         return self.close("done", both("L'ancienne version est revenue.", "The older version is back."))
+
+    def can_go_back(self, last):
+        """Everything needed is here. Looked at before anything is stopped."""
+        for name in filter(None, (last["backup"], last.get("files"))):
+            if not os.path.isfile(store.place("backups", name)):
+                raise StepError(f"Il manque la sauvegarde {name}. Rien n'a été changé.", f"The backup {name} is missing. Nothing was changed.")
+        for name in last["changed"]:
+            image = last["services"][name]
+            if self.engine.image(last["images"].get(name) or "none"):
+                continue
+            # A version written in full can be downloaded again. "latest" cannot.
+            if last.get("files") and self.services().get(name) != image:
+                self.engine.need(image)
+                last["images"][name] = self.engine.image(image)["Id"]
+                continue
+            raise StepError(f"L'ancienne version de {tools.spelled(name)} n'est plus sur cet ordinateur. Rien n'a été changé.",
+                            f"The older version of {tools.spelled(name)} is no longer on this computer. Nothing was changed.")
+
+    def leave_newer_parts(self, files):
+        """The older version does not know what was added since, such as
+        monitoring: it is taken out first. Its measurements are kept."""
+        added = json.loads(self.archived(files, ".added"))
+        listed = (self.env.get("COMPOSE_FILE") or "docker-compose.yml").split(":")
+        # Before 1.1, the monitoring file was another one, on its own.
+        gone = [name for name in listed if name in added or (name == monitoring.FILE and release.number(self.memo["from"]) < (1, 1, 0))]
+        if monitoring.FILE in gone:
+            monitoring.leave(self)
+        if gone:
+            self.write_env(COMPOSE_FILE=":".join(name for name in listed if name not in gone))
 
     def do_restore(self):
         """Puts a backup back. The current settings are saved first."""
@@ -824,7 +964,8 @@ def follow(engine):
             break
         time.sleep(1)
         if not engine.container(NAME) and store.load("shown/job.json", {}).get("state") == "running":
-            print("[!!]")
+            print("[!!]", "Le travail a été coupé. Relance la même commande : elle reprend là où il en était." if lang == "fr"
+                  else "The job was cut. Run the same command again: it goes on from there.")
             return 1
     print(last["message"]["fr" if lang == "fr" else "en"])
     for item in last.get("items") or []:

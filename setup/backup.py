@@ -8,7 +8,7 @@ import tarfile
 import time
 
 from stack import StepError
-from store import ROOT, place
+from store import ROOT, load, place
 
 KEEP = 7
 NAME = re.compile(r"config-\d{8}-\d{6}\.tar\.gz")
@@ -52,7 +52,9 @@ def size():
 
 def make(now=None):
     """Saves config/ and .env while the apps run. Returns the name of the file."""
-    name = time.strftime("config-%Y%m%d-%H%M%S.tar.gz", time.localtime(now))
+    now = int(now or time.time())
+    while os.path.exists(place("backups", name := time.strftime("config-%Y%m%d-%H%M%S.tar.gz", time.localtime(now)))):
+        now += 1  # never over another one
     final, part = place("backups", name), place("backups", ".part")
     copy = place("backups", ".copy")
     try:
@@ -109,8 +111,11 @@ def existing():
 
 
 def tidy():
+    """The last ones only, plus the one that undoing the last update needs."""
+    needed = (load("private/previous.json") or {}).get("backup")
     for old in existing()[KEEP:]:
-        os.remove(place("backups", old["name"]))
+        if old["name"] != needed:
+            os.remove(place("backups", old["name"]))
 
 
 def restore(name, only=None):

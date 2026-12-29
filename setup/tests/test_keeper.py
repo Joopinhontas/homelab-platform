@@ -303,7 +303,7 @@ class Releases(Folder):
         self.assertFalse(os.path.exists(os.path.join(self.root, "old.md")))
         job.put_files_back()
         self.assertEqual((self.read("docker-compose.yml"), self.read("VERSION"), self.read("old.md")), ("mine", "1.0.0\n", "old"))
-        self.assertFalse(os.path.exists(os.path.join(self.root, "setup/new.sh")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "setup")))
 
     def test_a_link_in_the_way_is_refused(self):
         os.symlink("/etc/hostname", os.path.join(self.root, "docker-compose.yml"))
@@ -391,6 +391,143 @@ class GoingBack(Folder):
             else:
                 job.sync_quality()
             self.assertEqual(job.compose.call_count, restarts)
+
+
+class UndoingTheProject(Folder):
+    """Project and apps go back together, from what was saved."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine = PretendDocker(lire={"Image": "lire-old", "State": {"Running": True}}, radarr={"Image": "radarr-old", "State": {"Running": True}})
+        self.engine.images = {"lire:3.3": {"Id": "lire-old"}, "lire:3.5": {"Id": "lire-new"}, "radarr:latest": {"Id": "radarr-old"},
+                              "lire-old": {"Id": "lire-old"}, "radarr-old": {"Id": "radarr-old"}}
+        self.engine.need = lambda image: None
+        self.write("docker-compose.yml", "lire:3.3")
+        self.write("config/lire/lire.db", "old format")
+        self.write("config/radarr/radarr.db", "mine")
+        self.calls = []
+
+    def job(self, action):
+        job = jobs.Job(action, {}, self.engine)
+
+        def compose(*command, **_):
+            self.calls.append(command)
+            if command[0] == "--project-directory":
+                with open(command[command.index("-f") + 1], encoding="utf-8") as handle:
+                    return json.dumps({"services": {"lire": {"image": handle.read()}, "radarr": {"image": "radarr:latest"}}})
+            return ""
+        job.compose = compose
+        job.services = lambda: {"lire": self.read("docker-compose.yml"), "radarr": "radarr:latest"}
+        job.broken = lambda services, patience=1: []
+        job.enough_space = lambda more=0: None
+        job.room = lambda more=0: None
+        return job
+
+    def update(self, by_1_1=True):
+        """1.0.0 to 1.1.0: new files, and an app that converts its database."""
+        before = {"docker-compose.yml": (b"lire:3.3", 0o644), "VERSION": (b"1.0.0", 0o644)}
+        after = {"docker-compose.yml": (b"lire:3.5", 0o644), "VERSION": (b"1.1.0", 0o644), "docker-compose.new.yml": (b"new", 0o644)}
+        job = self.job("project")
+        job.compare = lambda version: ([], before, after)
+        with mock.patch.object(release, "latest", lambda: {"version": "1.1.0", "newer": True}):
+            self.assertTrue(job.run())
+        self.engine.containers["lire"]["Image"] = "lire-new"
+        self.write("config/lire/lire.db", "new format")
+        if not by_1_1:  # versions before 1.1 left no note
+            store.drop("private/previous.json")
+            store.drop("shown/undo.json")
+
+    def update_apps(self):
+        job = self.job("apps")
+        self.engine.pull = lambda image: self.engine.images.update({"radarr:latest": {"Id": "radarr-new"}})
+        self.assertTrue(job.run())
+        self.engine.containers["radarr"]["Image"] = "radarr-new"
+        self.write("config/radarr/radarr.db", "converted")
+
+    def check_all_back(self, *apps):
+        self.engine.asked.clear()
+        self.assertTrue(self.job("undo").run())
+        self.assertEqual((self.read("VERSION"), self.read("docker-compose.yml")), ("1.0.0\n", "lire:3.3"))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "docker-compose.new.yml")))
+        self.assertEqual(self.read("config/lire/lire.db"), "old format")
+        self.assertIn(("tag", "lire-old", "lire:3.3"), self.engine.asked)
+        self.assertIn(("stop", *apps), self.calls)
+        self.assertIsNone(store.load("shown/undo.json"))
+        self.assertFalse(self.job("undo").run())  # only one way back
+        self.assertEqual(self.read("VERSION"), "1.0.0\n")
+
+    def test_the_project_alone(self):
+        self.update()
+        self.assertEqual(store.load("shown/undo.json")["changed"], ["lire"])
+        self.check_all_back("lire")
+        self.assertEqual(self.read("config/radarr/radarr.db"), "mine")
+
+    def test_the_apps_right_after_are_part_of_it(self):
+        self.update()
+        self.update_apps()
+        self.assertEqual({**store.load("shown/undo.json"), "when": 0}, {"when": 0, "changed": ["lire", "radarr"], "from": "1.0.0", "to": "1.1.0"})
+        self.check_all_back("lire", "radarr")
+        self.assertIn(("tag", "radarr-old", "radarr:latest"), self.engine.asked)
+        self.assertEqual(self.read("config/radarr/radarr.db"), "mine")
+
+    def test_a_version_that_left_no_note(self):
+        self.update(by_1_1=False)
+        self.update_apps()
+        self.check_all_back("lire", "radarr")
+        self.assertEqual(self.read("config/radarr/radarr.db"), "mine")
+
+    def test_apps_updated_much_later_go_back_alone(self):
+        self.update()
+        store.save("private/previous.json", {**store.load("private/previous.json"), "when": time.time() - 86400})
+        self.update_apps()
+        self.assertEqual(store.load("shown/undo.json")["changed"], ["radarr"])
+        self.assertTrue(self.job("undo").run())
+        self.assertEqual((self.read("VERSION"), self.read("config/lire/lire.db")), ("1.1.0", "new format"))
+        self.assertFalse(self.job("undo").run())
+
+    def test_nothing_is_stopped_when_a_piece_is_missing(self):
+        self.update()
+        self.calls.clear()
+        os.remove(store.place("backups", store.load("private/previous.json")["backup"]))
+        self.assertFalse(self.job("undo").run())
+        self.assertEqual((self.calls, self.read("VERSION")), ([], "1.1.0"))
+        self.assertIn("Rien n'a été changé", store.load("shown/job.json")["message"]["fr"])
+
+    def test_an_older_image_that_is_gone(self):
+        self.update()
+        self.engine.images = {"lire:3.5": {"Id": "lire-new"}, "radarr:latest": {"Id": "radarr-old"}}
+        self.engine.need = lambda image: self.engine.images.update({image: {"Id": "lire-old"}})
+        self.check_all_back("lire")
+        self.update()
+        self.update_apps()
+        self.engine.images = {"lire:3.3": {"Id": "lire-old"}, "lire-old": {"Id": "lire-old"}, "radarr:latest": {"Id": "radarr-new"}}
+        self.calls.clear()
+        self.assertFalse(self.job("undo").run())
+        self.assertEqual(self.calls, [])
+
+    def test_the_backup_it_needs_is_not_tidied(self):
+        self.update()
+        needed = store.load("private/previous.json")["backup"]
+        for turn in range(1, backup.KEEP + 3):
+            backup.make(time.time() + 60 * turn)
+        self.assertEqual((len(backup.existing()), backup.existing()[-1]["name"]), (backup.KEEP + 1, needed))
+        self.check_all_back("lire")
+
+    def test_monitoring_leaves_first(self):
+        self.update()
+        self.write(".env", "COMPOSE_FILE='docker-compose.yml:docker-compose.monitoring.yml:docker-compose.new.yml'\n")
+        with mock.patch.object(jobs.monitoring, "take_away") as gone:
+            self.check_all_back("lire")
+        gone.assert_called_once()
+        self.assertEqual(self.read(".env"), "COMPOSE_FILE='docker-compose.yml'\n")
+
+    def test_cut_in_the_middle(self):
+        self.update()
+        with mock.patch.object(jobs.Job, "put_files_back", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.job("undo").run()
+        self.assertEqual(store.load("private/job.json")["stage"], "undo")
+        self.assertTrue(self.job("undo").run(resume=True))
+        self.assertEqual((self.read("VERSION"), self.read("config/lire/lire.db")), ("1.0.0\n", "old format"))
 
 
 class Upkeep(Folder):

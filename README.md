@@ -198,7 +198,9 @@ In **Upkeep**, press **Update everything**. The update can also wait until nobod
 3. Every app and connection is checked.
 4. If something broke, the previous apps and settings come back by themselves.
 
-You can also undo the last update of the apps later. New versions of this project come from its GitHub releases, and an archive that does not match its SHA-256 checksum is refused.
+You can also undo the last update later: this project, the apps it changed and their settings go back together. What you set in those apps since then is lost. Your movies do not move.
+
+New versions of this project come from its GitHub releases, and an archive that does not match its SHA-256 checksum is refused.
 
 <details>
 <summary><b>The same thing in the terminal</b></summary>

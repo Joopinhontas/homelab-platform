@@ -65,7 +65,7 @@ async function request(body) {
 function confirm({ title, text, go, body, password = false, busy = false, done = () => {} }) {
   const secret = password && el("input", { type: "password", id: "again", autocomplete: "current-password" });
   const button = el("button", { class: "go", type: "submit" }, go);
-  const watched = busy && kept.now && (kept.now.watching || kept.now.downloading);
+  const watched = busy && kept.now && (kept.now.watching > 0 || kept.now.downloading > 0);
   const wait = watched && el("input", { type: "checkbox", id: "idle", checked: true });
   const box = el("dialog", { "aria-labelledby": "ask-title", onclose: () => box.remove() },
     el("form", {
@@ -299,6 +299,15 @@ function lackOfRoom() {
 
 const SAFE = ["check", "backup", "disk", "stuck"], ROOM = ["heavy", "seeded", "orphans"];
 
+/* What pressing "Go back" does, in one or two sentences. */
+function wayBack({ from, to, changed }) {
+  const apps = changed.filter((name) => !["dashboard", "keeper"].includes(name)).map(nameOf).join(", ");
+  if (!from) return t(`Annuler la dernière mise à jour (${apps}). Les réglages faits depuis seront perdus.`, `Undo the last update (${apps}). Settings made since then will be lost.`);
+  const project_ = t(`Annuler la dernière mise à jour : ce projet repasse de la version ${to} à la ${from}.`, `Undo the last update: this project goes back from version ${to} to ${from}.`);
+  return `${project_} ${apps ? t(`Ces applications aussi : ${apps}. Leurs réglages faits depuis seront perdus.`, `So do these apps: ${apps}. Their settings made since then will be lost.`)
+    : t("Les réglages de tes applications ne changent pas.", "The settings of your apps do not change.")}`;
+}
+
 function upkeep() {
   if (!kept.on) return [el("h1", {}, t("Entretien", "Upkeep")), off()];
   const job = kept.job;
@@ -334,9 +343,10 @@ function upkeep() {
         project_ && el("p", {}, t(`Ce projet : version ${project_.installed}.`, `This project: version ${project_.installed}.`)),
         project_?.latest?.notes && [el("p", { class: "name" }, t(`Nouveautés de la version ${project_.latest.version}`, `What is new in version ${project_.latest.version}`)), el("pre", { class: "notes", tabindex: "0" }, project_.latest.notes)]),
       fold("backups", t("Revenir en arrière", "Go back"),
-        undo ? el("div", { class: "line" }, el("p", {}, t(`Annuler la dernière mise à jour (${undo.changed.map(nameOf).join(", ")}). Les réglages faits depuis seront perdus.`, `Undo the last update (${undo.changed.map(nameOf).join(", ")}). Settings made since then will be lost.`)),
+        undo ? el("div", { class: "line" }, el("p", {}, wayBack(undo)),
           el("button", { type: "button", class: "small", onclick: () => confirm({ title: t("Revenir à la version d'avant ?", "Go back to the version from before?"), password: true, go: t("Revenir en arrière", "Go back"),
-            text: t("Les anciennes applications et leurs réglages reviennent. Tes films et séries ne bougent pas.", "The older apps and their settings come back. Your movies and shows do not move."), body: { what: "job", action: "undo" } }) }, t("Revenir en arrière", "Go back")))
+            text: undo.from ? t(`Tout redevient comme avant la version ${undo.to}. Ce qu'elle a ajouté est retiré, comme la surveillance. Tes films et séries ne bougent pas.`, `Everything becomes as it was before version ${undo.to}. What it added is removed, such as monitoring. Your movies and shows do not move.`)
+              : t("Les anciennes applications et leurs réglages reviennent. Tes films et séries ne bougent pas.", "The older apps and their settings come back. Your movies and shows do not move."), body: { what: "job", action: "undo" } }) }, t("Revenir en arrière", "Go back")))
           : el("p", { class: "hint" }, t("Aucune mise à jour à annuler.", "No update to undo.")),
         el("p", { class: "name" }, t("Sauvegardes des réglages", "Backups of the settings")),
         backups.length === 0 ? el("p", { class: "hint" }, t("Aucune pour l'instant.", "None yet."))
