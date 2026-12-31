@@ -4,22 +4,27 @@ up: apply monitoring-up
 
 down: monitoring-down destroy
 
-plan:
-	terraform -chdir=terraform init -input=false
-	terraform -chdir=terraform plan
+# Written by ./install.sh --https --token, with your name in it.
+terraform/terraform.tfvars:
+	@echo "Run ./install.sh --https --token first: it asks for your name." && exit 1
 
-apply:
-	terraform -chdir=terraform init -input=false
-	terraform -chdir=terraform apply -auto-approve
+plan: terraform/terraform.tfvars
+	scripts/terraform.sh init -input=false
+	scripts/terraform.sh plan
+
+apply: terraform/terraform.tfvars
+	scripts/terraform.sh init -input=false
+	scripts/terraform.sh apply -auto-approve
+	./install.sh --https --check
 
 destroy:
-	terraform -chdir=terraform destroy -auto-approve
+	./install.sh --no-https
 
 monitoring-up:
-	docker compose -f docker-compose.monitoring.yml up -d
+	./install.sh --monitoring
 
 monitoring-down:
-	docker compose -f docker-compose.monitoring.yml down
+	./install.sh --no-monitoring
 
 backup:
 	./scripts/backup.sh

@@ -1,7 +1,4 @@
-output "edge_network" {
-  value = docker_network.edge.name
-}
-
-output "traefik_dashboard" {
-  value = "http://localhost:8081"
+output "address" {
+  description = "Every app is one name in front of this one."
+  value       = "https://*.${var.domain}"
 }

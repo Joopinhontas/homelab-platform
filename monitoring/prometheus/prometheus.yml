@@ -1,16 +1,19 @@
+# Asks each service for its numbers every 30 seconds and stores them.
+
 global:
-  scrape_interval: 15s
-  evaluation_interval: 15s
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/rules.yml
 
 scrape_configs:
-  - job_name: prometheus
-    static_configs:
-      - targets: ["localhost:9090"]
-
-  - job_name: node-exporter
+  # The computer, and what the keeper writes about each app.
+  - job_name: computer
     static_configs:
       - targets: ["node-exporter:9100"]
 
-  - job_name: cadvisor
+  # Monitoring watches itself too.
+  - job_name: monitoring
     static_configs:
-      - targets: ["cadvisor:8080"]
+      - targets: ["localhost:9090", "loki:3100", "alloy:12345", "grafana:3000"]

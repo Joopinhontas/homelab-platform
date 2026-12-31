@@ -1,0 +1,9 @@
+# Written by ./install.sh --protect. The first line that SSH reads wins, so this
+# file goes ahead of the others. To go back: ./install.sh --protect --undo, or
+# sudo /usr/local/lib/arr-stack/protect.sh undo when that folder is gone.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+{% if hardening_root_open %}
+# root may still come in with a key, never with a password.
+PermitRootLogin prohibit-password
+{% endif %}

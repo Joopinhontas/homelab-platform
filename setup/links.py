@@ -4,10 +4,12 @@ Runs with your password in memory, right after you typed it. Each function can
 be run again: it keeps what is already right.
 """
 
+import base64
 import hashlib
 import secrets
 import time
 
+import store
 from stack import Api, ApiError, Stack, StepError, set_fields
 from folders import saved_layout
 
@@ -217,5 +219,29 @@ def portainer(username, password, env, lend):
         api("POST", "/endpoints", form={"Name": "local", "EndpointCreationType": "1"})
 
 
+# ---- Grafana ----
+
+def grafana(username, password, env, lend):
+    """Its first password, random, was left for us by monitoring.account."""
+    first = store.load("shown/door.json")["password"]
+    basic = lambda name, word: {"Authorization": "Basic " + base64.b64encode(f"{name}:{word}".encode()).decode()}
+    api = Api("http://grafana:3000/api", cookies=False)
+    for name in dict.fromkeys(("admin", username)):  # it already has your name when it comes back
+        api.headers = basic(name, first)
+        try:
+            me = api("GET", "/user")
+            break
+        except ApiError as error:
+            if error.status != 401:
+                raise
+    else:
+        # Somebody else's name, from an earlier time.
+        raise StepError("Grafana a déjà un compte avec un autre nom.", "Grafana already has an account with another name.")
+    if me["login"] != username:
+        api("PUT", "/user", {"login": username, "name": username, "email": me.get("email") or f"{username}@localhost"})
+        api.headers = basic(username, first)
+    api("PUT", "/user/password", {"oldPassword": first, "newPassword": password, "confirmNew": password})
+
+
 LINKS = {"bazarr": bazarr, "flaresolverr": flaresolverr, "reading": reading,
-         "audiobookshelf": audiobookshelf, "music": music, "portainer": portainer}
+         "audiobookshelf": audiobookshelf, "music": music, "portainer": portainer, "grafana": grafana}

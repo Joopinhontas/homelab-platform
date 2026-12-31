@@ -1,0 +1,14 @@
+---
+# Who is at home: private addresses, and those of a tunnel such as Tailscale.
+hardening_home:
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 169.254.0.0/16
+  - 100.64.0.0/10
+hardening_home6:
+  - fc00::/7
+  - fe80::/10
+
+# Ports that stay open to everyone, SSH apart. For example ["6881/tcp", "6881/udp"].
+hardening_open: []

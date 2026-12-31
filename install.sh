@@ -27,12 +27,15 @@ BEAT_PID=""
 JOB=""
 JOB_NAME=""
 GO=0
+FLAWS=0
+HTTPS_PART=""
+PROTECT_PART=start
 
 # The settings live in .env. A variable of the same name set in this terminal
 # would silently win over it, so forget them.
 unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES DATA_DIR PUID PGID TZ
 unset MOVIES_DIR SHOWS_DIR DOWNLOADS_DIR MOVIES_PATH SHOWS_PATH DOWNLOADS_PATH LAN_IP PROJECT_DIR
-unset DOCKER_SOCK DOCKER_GID
+unset DOCKER_SOCK DOCKER_GID GRAFANA_PORT
 
 # ---- Words ----
 
@@ -61,10 +64,34 @@ Usage: ./install.sh [options]
 Once the stack is installed (the dashboard has the same buttons):
   --update        new version of this project, then of the apps, with a backup
                   and a way back if something breaks
-  --undo          put back the apps and settings from before the last update
+  --undo          everything as it was before the last update: this project,
+                  the apps it changed and their settings
   --restore FILE  put a backup of the settings back (no FILE: list them)
   --task NAME     disk, stuck, backup, heavy, seeded or orphans. The last two
                   only show what they would delete: add --delete to do it.
+
+To go further (the same as in the dashboard):
+  --checkup       security checkup: reads settings, changes none. Your password
+                  lets it read four more of them. Add --flaws to look for the
+                  known flaws of the apps too (230 MB to download, 1.9 GB of disk,
+                  deleted at the end)
+  --protect       SSH with a key only, a firewall that keeps the apps for your
+                  home, and the security fixes every day. Shows the changes and
+                  asks first. Everything goes back to before if you do not run
+                  --protect --confirm from a new connection within 10 minutes.
+                  --protect --test-key only checks that your key works
+  --protect --undo
+                  put everything back, even months later. Without this folder:
+                  sudo /usr/local/lib/arr-stack/protect.sh undo
+  --monitoring    add the charts, the logs and the alerts. Run it again to put
+                  your password back in Grafana
+  --no-monitoring remove them. The measurements are kept: add --delete to
+                  delete them too
+  --https         a name and a padlock for every app, at home only. Run it again
+                  with the same name to change its key.
+                  --https --token only stores the key and prepares the files, to
+                  run Terraform yourself; --https --check looks at the name again
+  --no-https      remove them. The usual addresses never stop working
 
 Variables read by --yes:
   ARR_USERNAME, ARR_PASSWORD   login used for every app (required)
@@ -79,6 +106,14 @@ Variables read by --yes:
   ARR_TOOLS                    optional apps, separated by commas
                                (default: bazarr,recyclarr,unpackerr,flaresolverr,keeper)
 
+Variables read by --https --yes:
+  ARR_DNS                      duckdns, cloudflare, gandi or ovh
+  ARR_DOMAIN                   for example myhome.duckdns.org
+                               (at DuckDNS, a new name used for nothing else:
+                               its address will be replaced)
+  ARR_DNS_TOKEN                its token. For ovh: ARR_DNS_KEY, ARR_DNS_SECRET
+                               and ARR_DNS_CONSUMER
+
 A VPN is strongly advised. Without ARR_VPN_KEY, your internet address is
 visible to everyone who shares the same file.
 
@@ -89,6 +124,9 @@ TEXT
 }
 
 detect_language() {
+  [ -n "$UI_LANG" ] && return
+  # Once installed, the terminal speaks the language that you chose.
+  if [ -n "$JOB" ]; then UI_LANG="$(saved SETUP_LANG)"; fi
   [ -n "$UI_LANG" ] && return
   case "${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}" in fr*) UI_LANG=fr ;; *) UI_LANG=en ;; esac
 }
@@ -870,10 +908,214 @@ main_loop() {
 
 # The same code as the buttons of the dashboard, in a container of its own.
 job() {
-  $DOCKER run --rm --user "$OWNER" --group-add "$(docker_group)" --read-only --cap-drop ALL \
+  $DOCKER run --rm --label arr-stack=terminal --user "$OWNER" --group-add "$(docker_group)" --read-only --cap-drop ALL \
     --security-opt no-new-privileges -e PYTHONDONTWRITEBYTECODE=1 -e "PROJECT_DIR=$ROOT" \
     -v "$(docker_socket):/var/run/docker.sock" -v "$ROOT:$ROOT" \
     "$IMAGE" python "$ROOT/setup/jobs.py" start "$@"
+}
+
+# ---- Security checkup, with the rights of the administrator ----
+
+# Do the rules in front of Docker stop what nobody allowed? Reads "iptables -S DOCKER-USER".
+# true: one rule stops everything left. false: no rule. "some": rules, but none that stops it all for sure.
+docker_held() {
+  awk -v cards="$(tr '\n' ' ' <<<"$1")" '
+    BEGIN { n = split(cards, list, " "); for (i = 1; i <= n; i++) known[list[i]] = 1 }
+    $1 != "-A" || done { next }
+    {
+      narrow = 0; target = ""
+      for (i = 3; i <= NF; i++) {
+        if ($i == "-j") { target = $(i + 1); break }
+        if ($i == "-i" && $(i - 1) != "!") { card = $(i + 1); if (card !~ /\+$/ && !(card in known)) narrow = 1; i++ }
+        else if ($i == "-i") i++
+        else if ($i == "!" && $(i + 1) == "-s") i += 2
+        else if ($i == "!") continue
+        else if ($i == "-m" && $(i + 1) == "conntrack") i++
+        else if ($i == "--ctstate" && $(i + 1) ~ /^(.*NEW.*|DNAT)$/) i++
+        else if ($i == "-m" && $(i + 1) == "comment") i++
+        else if ($i == "--comment") { i++; if ($i ~ /^"/) while ($i !~ /"$/ && i < NF) i++ }
+        else narrow = 1
+      }
+      if (!narrow && (target == "RETURN" || target == "ACCEPT") && NF == 4) { done = 1; next }
+      some = 1
+      if (!narrow && (target == "DROP" || target == "REJECT")) { held = 1; done = 1 }
+    }
+    END { print held ? "true" : some ? "\"some\"" : "false" }'
+}
+
+# Four things that only the administrator can read. Nothing is changed. Prints
+# one line of JSON, or nothing when the password was not given.
+admin_facts() {
+  local listening line name port ports="" sockets="" system ssh=null firewall=null held=null fixes runs=false key
+  system="$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '"')" || true
+  case "$system" in debian | ubuntu) ;; *) return 0 ;; esac
+  if [ "$(id -u)" != 0 ]; then
+    command -v sudo >/dev/null || return 0
+    if [ "$YES" = 1 ] || [ ! -t 0 ]; then
+      sudo -n true 2>/dev/null || return 0
+    else
+      say "Le mot de passe de cet ordinateur permet de lire quatre réglages de plus.
+Rien n'est modifié. Ctrl+C pour tout arrêter." \
+        "The password of this computer lets me read four more settings.
+Nothing is changed. Ctrl+C to stop everything." >&2
+      sudo -v || return 0
+    fi
+  fi
+
+  # Who can get in: the settings that really apply, all files read.
+  if as_root sh -c 'command -v sshd' >/dev/null 2>&1; then
+    if pgrep -x sshd >/dev/null 2>&1 || systemctl is-active --quiet ssh.socket 2>/dev/null; then runs=true; fi
+    # As a stranger from outside: the settings may differ from one person to the next.
+    ssh="$(as_root sh -c 'sshd -T -C user=nobody,host=outside,addr=203.0.113.1,laddr=192.0.2.1,lport=22' 2>/dev/null | awk '
+      $1 == "passwordauthentication" || $1 == "kbdinteractiveauthentication" || $1 == "permitrootlogin" { printf ",\"%s\":\"%s\"", $1, $2; n++ }
+      END { exit n != 3 }')" && ssh="{\"there\":$runs$ssh}" || ssh=null
+  else
+    ssh='{"there":false}'
+  fi
+
+  # The firewall, and whether it holds back the ports opened by Docker.
+  if as_root sh -c 'command -v ufw' >/dev/null 2>&1; then
+    case "$(as_root env LC_ALL=C ufw status 2>/dev/null)" in *"Status: active"*) firewall=true ;; *) firewall=false ;; esac
+  fi
+  if line="$(as_root iptables -S DOCKER-USER 2>/dev/null)"; then
+    # Our own rules live in a chain of their own: read them where they are called.
+    if name="$(as_root iptables -S ARR-STACK 2>/dev/null)"; then
+      line="${line/-A DOCKER-USER -j ARR-STACK/$(sed -n 's/^-A ARR-STACK /-A DOCKER-USER /p' <<<"$name")}"
+    fi
+    held="$(docker_held "$(ls /sys/class/net)" <<<"$line")"
+  fi
+
+  # Security fixes already announced by the system, and not installed yet.
+  fixes="$(LC_ALL=C apt-get -s upgrade 2>/dev/null | grep -ci '^Inst .*security')" || true
+
+  # Programs open to the network, apart from SSH and the apps of Docker.
+  sockets="$(systemctl show -p Listen --value ssh.socket 2>/dev/null | sed -n 's/^\(.*:\)*\([0-9]*\) (Stream).*/\2/p' | tr '\n' ' ')" || true
+  listening="$(as_root ss -Htlnp 2>/dev/null | awk '{ print $4 "\t" $6 }')" || true
+  while IFS="$(printf '\t')" read -r key line; do
+    case "$key" in '' | 127.* | '[::1]'* | '[::ffff:127.'*) continue ;; esac
+    port="${key##*:}"
+    name="$(printf '%s' "$line" | sed -n 's/^users:(("\([^"]*\)".*/\1/p' | tr -cd 'A-Za-z0-9._ -')"
+    case "$name" in docker-proxy | rootlessport | sshd) continue ;; systemd) case " $sockets " in *" $port "*) continue ;; esac ;; esac
+    case "$port" in '' | *[!0-9]*) continue ;; esac
+    line="{\"name\":\"${name:-?}\",\"port\":$port}"
+    case ",$ports," in *",$line,"*) ;; *) ports="$ports${ports:+,}$line" ;; esac
+  done <<<"$listening"
+
+  printf '{"ssh":%s,"ufw":%s,"docker_rules":%s,"fixes":%s,"ports":[%s]}' "$ssh" "$firewall" "$held" "${fixes:-0}" "$ports"
+}
+
+run_checkup() {
+  local facts flaws=false
+  facts="$(admin_facts)"
+  if [ "$FLAWS" = 1 ]; then flaws=true; fi
+  job checkup "{\"flaws\": $flaws, \"admin\": ${facts:-null}}"
+}
+
+# ---- Protect the server ----
+
+# Only from here, never from a page. The work is in scripts/protect.sh, as administrator.
+run_protect() {
+  local account options=()
+  if [ "$(uname -s)" != Linux ] || grep -qi microsoft /proc/version 2>/dev/null; then
+    die "Cette protection est faite pour un ordinateur sous Debian ou Ubuntu. Rien n'a été changé." \
+      "This protection is made for a computer that runs Debian or Ubuntu. Nothing was changed."
+  fi
+  if [ "$(id -u)" != 0 ] && ! command -v sudo >/dev/null; then
+    die "Il manque sudo. Passe en administrateur avec « su - », puis relance la même commande." \
+      "sudo is missing. Become administrator with \"su -\", then run the same command again."
+  fi
+  account="$(id -un)"
+  if [ "$account" = root ]; then account="${SUDO_USER:-$(stat -c %U "$ROOT")}"; fi
+  [ "$YES" = 0 ] || options+=(--yes)
+  as_root bash "$ROOT/scripts/protect.sh" "$PROTECT_PART" --project "$ROOT" --account "$account" --lang "$UI_LANG" ${options[@]+"${options[@]}"}
+}
+
+# ---- Monitoring ----
+
+# Your password goes through a pipe, to a container that lives for this only.
+account() {
+  $DOCKER run --rm -i --user "$OWNER" --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --network "$NETWORK" -e PYTHONDONTWRITEBYTECODE=1 -e "PROJECT_DIR=$ROOT" \
+    -v "$ROOT/setup:$ROOT/setup:ro" -v "$ROOT/state:$ROOT/state" "$IMAGE" python "$ROOT/setup/account.py" "$@"
+}
+
+run_monitoring() {
+  local name password="${ARR_PASSWORD:-}" answer linker code=0
+  name="$(saved SETUP_USERNAME)"
+  while :; do
+    if [ -z "$password" ]; then
+      [ "$YES" = 0 ] || die "Avec --yes, il faut ARR_PASSWORD." "--yes needs ARR_PASSWORD."
+      say "Ton mot de passe habituel ($name). Il ouvrira aussi Grafana. Rien ne s'affiche :" \
+        "Your usual password ($name). It will open Grafana too. Nothing is shown:"
+      read -rs password || die "Réponse manquante." "Missing answer."
+    fi
+    answer="$(printf '%s\n%s\n' "$name" "$password" | account check)" || true
+    case "$answer" in
+      ok) break ;;
+      offline) die "Jellyfin ne répond pas, il vérifie les mots de passe. Attends qu'il soit en ligne." \
+        "Jellyfin does not answer, and it checks the passwords. Wait until it is online." ;;
+      refused | not_admin) ;;
+      *) die "Le mot de passe n'a pas pu être vérifié. Regarde si les applications tournent." \
+        "The password could not be checked. See if the apps are running." ;;
+    esac
+    [ "$YES" = 0 ] && [ -z "${ARR_PASSWORD:-}" ] || die "Mot de passe refusé." "Wrong password."
+    say "Mot de passe refusé." "Wrong password."
+    password=""
+  done
+  printf '%s\n%s\n' "$name" "$password" | account link &
+  linker=$!
+  password=""
+  job monitoring || code=$?
+  wait "$linker" || true
+  [ "$code" = 0 ] || exit "$code"
+  printf '\n  http://%s:%s\n\n' "$(lan_address)" "$(saved GRAFANA_PORT)"
+}
+
+# ---- Domain name and HTTPS ----
+
+secret() { # secret VARIABLE "question": nothing is shown while you type
+  local typed=""
+  while [ -z "$typed" ]; do
+    printf '%s : ' "$2"
+    read -rs typed || die "Réponse manquante." "Missing answer."
+    printf '\n'
+  done
+  printf -v "$1" '%s' "$typed"
+}
+
+run_https() {
+  local provider="${ARR_DNS:-}" name="${ARR_DOMAIN:-}" token="${ARR_DNS_TOKEN:-}" key="${ARR_DNS_KEY:-}" secret="${ARR_DNS_SECRET:-}" consumer="${ARR_DNS_CONSUMER:-}" options
+  if [ "$HTTPS_PART" = check ]; then job names; return; fi
+  if [ "$YES" = 0 ]; then
+    if [ -z "$provider" ]; then
+      say "D'où vient ton nom ? duckdns (gratuit), cloudflare, gandi ou ovh. Les droits à donner à la clé
+sont listés dans le tableau de bord, page Aller plus loin, et dans docs/platform.fr.md." \
+        "Where does your name come from? duckdns (free), cloudflare, gandi or ovh. The rights that the key needs
+are listed in the dashboard, Go further page, and in docs/platform.md."
+      ask provider "$(say Fournisseur Provider)" duckdns
+    fi
+    if [ "$provider" = duckdns ] && [ -z "$name" ]; then
+      say "Crée sur duckdns.org un nom nouveau, qui ne sert à rien d'autre : son adresse sera remplacée." \
+        "On duckdns.org, create a new name for this, that you use for nothing else: its address will be replaced."
+    fi
+    [ -n "$name" ] || ask name "$(say "Ton nom" "Your name")" "$(say mamaison.duckdns.org myhome.duckdns.org)"
+    say "Colle ce que ton fournisseur t'a donné. Rien ne s'affiche." "Paste what your provider gave you. Nothing is shown."
+    if [ "$provider" = ovh ]; then
+      [ -n "$key" ] || secret key "Application key"
+      [ -n "$secret" ] || secret secret "Application secret"
+      [ -n "$consumer" ] || secret consumer "Consumer key"
+    else
+      [ -n "$token" ] || secret token Token
+    fi
+  fi
+  # Through a pipe, to a container without network that lives for this only.
+  options="$(printf '%s\n' "lang=$UI_LANG" "provider=$provider" "domain=$name" "token=$token" "key=$key" "secret=$secret" "consumer=$consumer" |
+    $DOCKER run --rm -i --user "$OWNER" --read-only --cap-drop ALL --security-opt no-new-privileges --network none \
+      -e PYTHONDONTWRITEBYTECODE=1 -e "PROJECT_DIR=$ROOT" -v "$ROOT/setup:$ROOT/setup:ro" -v "$ROOT/state:$ROOT/state" \
+      "$IMAGE" python "$ROOT/setup/https.py")" || exit 1
+  token="" key="" secret="" consumer=""
+  if [ "$HTTPS_PART" = token ]; then options="${options%\}}, \"prepare\": true}"; fi
+  job https "$options"
 }
 
 run_job() {
@@ -897,6 +1139,19 @@ run_job() {
       job restore "{\"backup\": \"${JOB_NAME//[!a-z0-9.-]/}\"}"
       ;;
     undo) job undo ;;
+    checkup) run_checkup ;;
+    protect) run_protect ;;
+    monitoring) run_monitoring ;;
+    https) run_https ;;
+    no-https) job unhttps ;;
+    no-monitoring)
+      if [ "$GO" = 1 ]; then
+        confirm "Retirer la surveillance et effacer ses mesures ?" "Remove monitoring and delete its measurements?" || exit 1
+        job unmonitoring '{"keep": false}'
+      else
+        job unmonitoring
+      fi
+      ;;
     task)
       case "$JOB_NAME" in
         check | disk | stuck | backup | seeded | orphans | heavy) ;;
@@ -923,7 +1178,15 @@ while [ $# -gt 0 ]; do
       case "${1:-}" in fr | en) UI_LANG="$1" ;; *) usage >&2; exit 2 ;; esac
       ;;
     --update) JOB=update ;;
-    --undo) JOB=undo ;;
+    --protect)
+      if [ "$JOB" = undo ]; then PROTECT_PART=undo; fi
+      JOB=protect
+      ;;
+    --confirm | --test-key) PROTECT_PART="${1#--}" ;;
+    --undo) if [ "$JOB" = protect ]; then PROTECT_PART=undo; else JOB=undo; fi ;;
+    --checkup | --monitoring | --no-monitoring | --https | --no-https) JOB="${1#--}" ;;
+    --token | --check) HTTPS_PART="${1#--}" ;;
+    --flaws) FLAWS=1 ;;
     --restore | --task)
       JOB="${1#--}"
       JOB_NAME="${2:-}"
@@ -946,7 +1209,8 @@ esac
 OWNER="$(id -u):$(id -g)"
 if [ "$(id -u)" = 0 ]; then OWNER="${SUDO_UID:-1000}:${SUDO_GID:-1000}"; fi
 
-if [ -n "$(find "$RUN/alive" -mmin -1 2>/dev/null)" ]; then
+# Never in the way of --protect: confirming cannot wait.
+if [ "$JOB" != protect ] && [ -n "$(find "$RUN/alive" -mmin -1 2>/dev/null)" ]; then
   die "L'installation est déjà ouverte dans une autre fenêtre. Ferme-la, attends une minute et recommence." \
     "The installation is already open in another window. Close it, wait a minute and try again."
 fi

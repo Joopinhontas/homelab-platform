@@ -1,0 +1,14 @@
+# Written by ./install.sh --protect.
+[Unit]
+Description=Rules in front of the ports opened by Docker
+After=ufw.service
+Before=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/arr-stack/firewall.sh
+
+[Install]
+WantedBy=docker.service multi-user.target

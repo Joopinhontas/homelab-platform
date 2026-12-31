@@ -638,6 +638,7 @@ function finished() {
       "One thing is left to do: add your sources. The dashboard takes you there.")),
     el("p", { class: "lead" }, t("Même identifiant et même mot de passe partout. Cet assistant s'est arrêté.",
       "Same username and password everywhere. This assistant has stopped.")),
+    el("p", { class: "hint after" }, t("Plus tard, si tu en as envie : ", "Later, if you feel like it: "), el("a", { href: `${address}/#more` }, t("sécurité, surveillance, nom de domaine", "security, monitoring, domain name"))),
   ];
 }
 

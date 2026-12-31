@@ -1,0 +1,17 @@
+#!/bin/sh
+# Written by ./install.sh --protect. Puts our rules in DOCKER-USER, at each start
+# of the computer and of Docker. Can be run again: nothing is there twice.
+set -e
+for tool in iptables ip6tables; do
+  [ "$tool" = iptables ] || [ -e /proc/net/if_inet6 ] || continue
+  $tool -w -S DOCKER-USER >/dev/null 2>&1 || $tool -w -N DOCKER-USER
+  $tool-restore -w --noflush <"/etc/arr-stack/$tool.rules"
+  $tool -w -C DOCKER-USER -j ARR-STACK 2>/dev/null && continue
+  # Your own rules go first. A plain RETURN ends the list: ours go before it.
+  end="$($tool -w -S DOCKER-USER | sed 1d | grep -nx -- '-A DOCKER-USER -j RETURN' | head -n 1 | cut -d: -f1)"
+  if [ -n "$end" ]; then
+    $tool -w -I DOCKER-USER "$end" -j ARR-STACK
+  else
+    $tool -w -A DOCKER-USER -j ARR-STACK
+  fi
+done

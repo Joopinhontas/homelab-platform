@@ -26,19 +26,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The same Python as scripts/ansible.sh.
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - run: pip install ansible-core ansible-lint
-      - run: ansible-galaxy collection install -r ansible/requirements.yml
+          python-version: "3.14"
+      - run: pip install "$(grep -o '^ansible-core==[0-9.]*' ansible/requirements.txt)" ansible-lint
       - run: ansible-playbook ansible/playbook.yml -i ansible/inventory.example.ini --syntax-check
       - run: ansible-lint ansible/playbook.yml
+      # The pinned packages can still be downloaded, with the right fingerprints.
+      - run: scripts/ansible.sh --prepare
 
   compose:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose -f docker-compose.monitoring.yml config -q
       - name: Media stack, alone then with every option
         env:
           PROWLARR_API_KEY: test
@@ -52,8 +53,10 @@ jobs:
           DATA_DIR: /tmp/data
         run: |
           docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.monitoring.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.vpn.yml -f docker-compose.gpu.yml config -q
-          docker compose --profile '*' -f docker-compose.yml -f docker-compose.folders.yml -f docker-compose.vpn.yml config -q
+          docker compose --profile '*' -f docker-compose.yml -f docker-compose.folders.yml -f docker-compose.vpn.yml -f docker-compose.monitoring.yml config -q
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" prom/prometheus:v3.13.7 check config /etc/prometheus/prometheus.yml
 
   shellcheck:
     runs-on: ubuntu-latest
@@ -62,7 +65,7 @@ jobs:
       - uses: ludeeus/action-shellcheck@master
         with:
           scandir: ./scripts
-      - run: shellcheck install.sh setup/tests/e2e.sh
+      - run: shellcheck install.sh setup/tests/*.sh
 
   assistant:
     runs-on: ubuntu-latest
@@ -128,3 +131,20 @@ jobs:
       - name: Logs
         if: failure()
         run: docker ps -a && docker compose --profile '*' logs --tail 40
+
+  # Version 1.0.1 for real, updated to this one, then put back.
+  # None of the options of "Go further" is used: nothing else may change.
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ARR_USERNAME: alex
+      ARR_PASSWORD: Pop"corn $1 %=
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # it needs the tag of the older version
+      - run: setup/tests/update.sh 1.0.1
+      - name: Logs
+        if: failure()
+        run: docker ps -a && docker logs --tail 40 keeper && docker logs --tail 40 dashboard

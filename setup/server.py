@@ -22,6 +22,7 @@ import links
 import pages
 import tools
 from folders import Invalid
+from monitoring import FILE as MONITORING
 from stack import ApiError, StepError, bazarr_conf, parse_env, qbittorrent_conf
 
 RUN = "/run/setup"
@@ -158,6 +159,8 @@ def render_env(answers, host, keys, current):
     layout = answers["layout"]
     if layout["SETUP_FOLDERS"] == "separate":
         files.append("docker-compose.folders.yml")
+    if MONITORING in current.get("COMPOSE_FILE", "").split(":"):
+        files.append(MONITORING)  # an option of the dashboard, kept as it is
     values = {
         "COMPOSE_FILE": ":".join(files),
         # Extra tools come last, in their own step: a problem with one of them

@@ -35,6 +35,12 @@ const jobs = {
   options: () => t("Changement d'outils", "Change of tools"),
   forget: () => t("Suppression de réglages", "Deletion of settings"),
   repair: () => t("Relance des applications", "Restart of the apps"),
+  checkup: () => t("Bilan de sécurité", "Security checkup"),
+  monitoring: () => t("Ajout de la surveillance", "Adding monitoring"),
+  unmonitoring: () => t("Retrait de la surveillance", "Removing monitoring"),
+  https: () => t("Nom de domaine et HTTPS", "Domain name and HTTPS"),
+  unhttps: () => t("Retrait du nom et du HTTPS", "Removing the name and HTTPS"),
+  names: () => t("Vérification des adresses", "Check of the addresses"),
 };
 
 /* ---- Asking ---- */
@@ -59,7 +65,7 @@ async function request(body) {
 function confirm({ title, text, go, body, password = false, busy = false, done = () => {} }) {
   const secret = password && el("input", { type: "password", id: "again", autocomplete: "current-password" });
   const button = el("button", { class: "go", type: "submit" }, go);
-  const watched = busy && kept.now && (kept.now.watching || kept.now.downloading);
+  const watched = busy && kept.now && (kept.now.watching > 0 || kept.now.downloading > 0);
   const wait = watched && el("input", { type: "checkbox", id: "idle", checked: true });
   const box = el("dialog", { "aria-labelledby": "ask-title", onclose: () => box.remove() },
     el("form", {
@@ -115,6 +121,9 @@ function outcome(job) {
     job.detail && !good && fold("why", t("Détail technique", "Technical detail"), el("pre", {}, job.detail)),
     el("button", { type: "button", class: "small", onclick: () => { read = job.id; try { localStorage.setItem("read", read); } catch { /* private window */ } draw(true); } }, t("J'ai compris", "Got it")));
 }
+
+const refused = () => kept.said && Date.now() / 1000 - kept.said.when < 120 && el("div", { class: "problem", role: "alert" }, el("b", {}, "Attention"), el("p", {}, both(kept.said.message)));
+const asleep = () => el("div", { class: "problem", role: "alert" }, el("b", {}, "Attention"), el("p", {}, t("Le service d'entretien ne répond pas. Il redémarre peut-être, attends une minute.", "The upkeep service does not answer. It may be restarting, wait a minute.")));
 
 function off() {
   return [
@@ -290,6 +299,15 @@ function lackOfRoom() {
 
 const SAFE = ["check", "backup", "disk", "stuck"], ROOM = ["heavy", "seeded", "orphans"];
 
+/* What pressing "Go back" does, in one or two sentences. */
+function wayBack({ from, to, changed }) {
+  const apps = changed.filter((name) => !["dashboard", "keeper"].includes(name)).map(nameOf).join(", ");
+  if (!from) return t(`Annuler la dernière mise à jour (${apps}). Les réglages faits depuis seront perdus.`, `Undo the last update (${apps}). Settings made since then will be lost.`);
+  const project_ = t(`Annuler la dernière mise à jour : ce projet repasse de la version ${to} à la ${from}.`, `Undo the last update: this project goes back from version ${to} to ${from}.`);
+  return `${project_} ${apps ? t(`Ces applications aussi : ${apps}. Leurs réglages faits depuis seront perdus.`, `So do these apps: ${apps}. Their settings made since then will be lost.`)
+    : t("Les réglages de tes applications ne changent pas.", "The settings of your apps do not change.")}`;
+}
+
 function upkeep() {
   if (!kept.on) return [el("h1", {}, t("Entretien", "Upkeep")), off()];
   const job = kept.job;
@@ -306,8 +324,8 @@ function upkeep() {
   const known = Object.entries(kept.updates?.apps || {});
   return [
     el("h1", {}, title), el("p", { class: "lead" }, lead),
-    !kept.awake && el("div", { class: "problem", role: "alert" }, el("b", {}, "Attention"), el("p", {}, t("Le service d'entretien ne répond pas. Il redémarre peut-être, attends une minute.", "The upkeep service does not answer. It may be restarting, wait a minute."))),
-    kept.said && Date.now() / 1000 - kept.said.when < 120 && el("div", { class: "problem", role: "alert" }, el("b", {}, "Attention"), el("p", {}, both(kept.said.message))),
+    !kept.awake && asleep(),
+    refused(),
     outcome(job),
     kept.waiting ? el("div", { class: "notice" }, el("div", {}, el("p", {}, el("b", {}, t("La mise à jour attend que plus personne ne regarde.", "The update waits until nobody is watching."))),
       el("button", { type: "button", class: "small", onclick: () => request({ what: "cancel" }) }, t("Annuler", "Cancel"))))
@@ -325,9 +343,10 @@ function upkeep() {
         project_ && el("p", {}, t(`Ce projet : version ${project_.installed}.`, `This project: version ${project_.installed}.`)),
         project_?.latest?.notes && [el("p", { class: "name" }, t(`Nouveautés de la version ${project_.latest.version}`, `What is new in version ${project_.latest.version}`)), el("pre", { class: "notes", tabindex: "0" }, project_.latest.notes)]),
       fold("backups", t("Revenir en arrière", "Go back"),
-        undo ? el("div", { class: "line" }, el("p", {}, t(`Annuler la dernière mise à jour (${undo.changed.map(nameOf).join(", ")}). Les réglages faits depuis seront perdus.`, `Undo the last update (${undo.changed.map(nameOf).join(", ")}). Settings made since then will be lost.`)),
+        undo ? el("div", { class: "line" }, el("p", {}, wayBack(undo)),
           el("button", { type: "button", class: "small", onclick: () => confirm({ title: t("Revenir à la version d'avant ?", "Go back to the version from before?"), password: true, go: t("Revenir en arrière", "Go back"),
-            text: t("Les anciennes applications et leurs réglages reviennent. Tes films et séries ne bougent pas.", "The older apps and their settings come back. Your movies and shows do not move."), body: { what: "job", action: "undo" } }) }, t("Revenir en arrière", "Go back")))
+            text: undo.from ? t(`Tout redevient comme avant la version ${undo.to}. Ce qu'elle a ajouté est retiré, comme la surveillance. Tes films et séries ne bougent pas.`, `Everything becomes as it was before version ${undo.to}. What it added is removed, such as monitoring. Your movies and shows do not move.`) + (["on", "waiting"].includes(kept.more?.protect?.state) ? t(" La protection du serveur, elle, reste en place.", " The protection of the server stays in place.") : "")
+              : t("Les anciennes applications et leurs réglages reviennent. Tes films et séries ne bougent pas.", "The older apps and their settings come back. Your movies and shows do not move."), body: { what: "job", action: "undo" } }) }, t("Revenir en arrière", "Go back")))
           : el("p", { class: "hint" }, t("Aucune mise à jour à annuler.", "No update to undo.")),
         el("p", { class: "name" }, t("Sauvegardes des réglages", "Backups of the settings")),
         backups.length === 0 ? el("p", { class: "hint" }, t("Aucune pour l'instant.", "None yet."))
@@ -351,6 +370,8 @@ const NOTES = {
   qbittorrent: "https://www.qbittorrent.org/news", recyclarr: "https://github.com/recyclarr/recyclarr/releases", unpackerr: "https://github.com/Unpackerr/unpackerr/releases",
   flaresolverr: "https://github.com/FlareSolverr/FlareSolverr/releases", gluetun: "https://github.com/qdm12/gluetun/releases", lire: "https://github.com/Joopinhontas/lire/releases",
   kavita: "https://github.com/Kareadita/Kavita/releases", audiobookshelf: "https://github.com/advplyr/audiobookshelf/releases", lidarr: "https://github.com/Lidarr/Lidarr/releases",
+  grafana: "https://github.com/grafana/grafana/releases", prometheus: "https://github.com/prometheus/prometheus/releases", loki: "https://github.com/grafana/loki/releases",
+  alloy: "https://github.com/grafana/alloy/releases", "node-exporter": "https://github.com/prometheus/node_exporter/releases", "docker-reader": "https://github.com/wollomatic/socket-proxy/releases",
   navidrome: "https://github.com/navidrome/navidrome/releases", portainer: "https://github.com/portainer/portainer/releases", dashboard: "https://hub.docker.com/_/python", keeper: "https://hub.docker.com/_/python",
 };
 
@@ -418,7 +439,7 @@ function toolbox() {
 let timer = 0;
 async function follow() {
   clearTimeout(timer);
-  if (!["upkeep", "tools"].includes(place())) return;
+  if (!["upkeep", "tools"].includes(place()) && !advancedAt(place())) return;
   const before = JSON.stringify([kept && { ...kept, now: 0, awake: kept.awake }, info.tools, info.job, Object.keys(lost)]);
   const [fresh, mine] = await Promise.all([ask("/api/state").catch(() => null), ask("/api/keeper").catch(() => null)]);
   if (fresh?.code === 200) info = fresh.data;

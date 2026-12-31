@@ -1,0 +1,70 @@
+# Names for the questions that the charts ask, then the four alerts. They show
+# in Grafana (Alerting) and on the home page of the dashboard.
+
+groups:
+  - name: disks
+    rules:
+      # Several folders can sit on one disk. Each disk is counted once, under
+      # the first name of this list: system, media, movies, shows, downloads.
+      - record: arr_disk_mount
+        labels: {disk: system}
+        expr: node_filesystem_size_bytes{mountpoint="/disks/system"}
+      - record: arr_disk_mount
+        labels: {disk: media}
+        expr: node_filesystem_size_bytes{mountpoint="/disks/media"} unless on (device) node_filesystem_size_bytes{mountpoint="/disks/system"}
+      - record: arr_disk_mount
+        labels: {disk: movies}
+        expr: node_filesystem_size_bytes{mountpoint="/disks/movies"} unless on (device) node_filesystem_size_bytes{mountpoint=~"/disks/(system|media)"}
+      - record: arr_disk_mount
+        labels: {disk: shows}
+        expr: node_filesystem_size_bytes{mountpoint="/disks/shows"} unless on (device) node_filesystem_size_bytes{mountpoint=~"/disks/(system|media|movies)"}
+      - record: arr_disk_mount
+        labels: {disk: downloads}
+        expr: node_filesystem_size_bytes{mountpoint="/disks/downloads"} unless on (device) node_filesystem_size_bytes{mountpoint=~"/disks/(system|media|movies|shows)"}
+      - record: arr_disk_free_bytes
+        expr: sum by (disk) (node_filesystem_avail_bytes * on (mountpoint) group_left (disk) (arr_disk_mount > bool 0))
+      # The same percentage as the "df" command.
+      - record: arr_disk_used_percent
+        expr: >-
+          100 - 100 * arr_disk_free_bytes / sum by (disk) (
+            (node_filesystem_size_bytes - node_filesystem_free_bytes + node_filesystem_avail_bytes)
+            * on (mountpoint) group_left (disk) (arr_disk_mount > bool 0))
+
+  - name: computer
+    rules:
+      - record: arr_cpu_used_percent
+        expr: 100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[2m])))
+      - record: arr_memory_used_percent
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
+      # Some sensors answer nonsense: only what a computer can reach is kept.
+      - record: arr_temperature_celsius
+        expr: >-
+          max by (sensor) (label_replace(node_hwmon_temp_celsius > 1 < 130, "sensor", "$1", "chip", "(.*)"))
+          or max by (sensor) (label_replace(node_thermal_zone_temp > 1 < 130, "sensor", "$1", "type", "(.*)"))
+
+  - name: alerts
+    rules:
+      - alert: DiskFull
+        expr: arr_disk_used_percent > 90
+        for: 5m
+        annotations:
+          fr: Disque rempli à plus de 90 %
+          en: Disk more than 90% full
+      - alert: MemoryFull
+        expr: arr_memory_used_percent > 92
+        for: 10m
+        annotations:
+          fr: Mémoire presque pleine depuis 10 minutes
+          en: Memory almost full for 10 minutes
+      # An app that falls and starts again in a loop counts as down too.
+      - alert: AppDown
+        expr: avg_over_time(arr_app_up[5m]) < 0.2 and count_over_time(arr_app_up[5m]) >= 9
+        annotations:
+          fr: Une application est tombée depuis 5 minutes
+          en: An app has been down for 5 minutes
+      - alert: TooHot
+        expr: arr_temperature_celsius > 95
+        for: 10m
+        annotations:
+          fr: L'ordinateur chauffe trop
+          en: The computer is too hot
